@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import CoreMotion
 @preconcurrency import ExpoModulesCore
 import Photos
@@ -38,6 +39,8 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
   // Só no analysisQueue.
   private var minInterval: CFTimeInterval = 1.0 / 8.0
   private var lastAnalysis: CFTimeInterval = 0
+  private var analysisCount = 0
+  private let ciContext = CIContext(options: [.workingColorSpace: NSNull()])
 
   private var captureDelegates: [Int64: PhotoCaptureDelegate] = [:]
   private let delegatesLock = NSLock()
@@ -244,7 +247,13 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     let options: [[String: Double]] = unique.map {
       ["factor": Double($0), "display": (Double($0) * multiplier * 10).rounded() / 10]
     }
-    return ["zoomOptions": options, "zoom": Double(device.videoZoomFactor)]
+    return [
+      "zoomOptions": options,
+      "zoom": Double(device.videoZoomFactor),
+      "minZoom": Double(device.minAvailableVideoZoomFactor),
+      "maxZoom": Double(device.maxAvailableVideoZoomFactor),
+      "displayMultiplier": multiplier
+    ]
   }
 
   private func displayMultiplier(_ device: AVCaptureDevice) -> Double {
@@ -328,6 +337,27 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       }
     }
 
+    // A cada 4 análises: o que é o assunto (classificação no aparelho) e como está a luz.
+    analysisCount += 1
+    var labels: [[String: Any]] = []
+    var light: [String: Double]?
+    if analysisCount % 4 == 1 {
+      let classify = VNClassifyImageRequest()
+      if let objects = saliency.results?.first?.salientObjects, !objects.isEmpty {
+        var roi = objects[0].boundingBox
+        for o in objects.dropFirst() { roi = roi.union(o.boundingBox) }
+        if roi.width * roi.height < 0.85 {
+          classify.regionOfInterest = roi.insetBy(dx: -0.05, dy: -0.05).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+      }
+      if (try? handler.perform([classify])) != nil {
+        for c in (classify.results ?? []).prefix(8) where c.confidence > 0.05 {
+          labels.append(["id": c.identifier, "confidence": Double(c.confidence)])
+        }
+      }
+      light = averageLight(pixelBuffer)
+    }
+
     var payload: [String: Any] = [
       "heat": heat,
       "heatSize": Self.heatSize,
@@ -336,6 +366,8 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       "height": height,
       "t": now * 1000
     ]
+    if !labels.isEmpty { payload["labels"] = labels }
+    if let light { payload["light"] = light }
     if let h = horizon.results?.first {
       payload["horizon"] = Double(h.angle) * 180.0 / Double.pi
     }
@@ -347,6 +379,22 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     DispatchQueue.main.async { [weak self] in
       self?.onScene(payload)
     }
+  }
+
+  /// Luminância média (0..1) e "calor" (vermelho menos azul) da cena.
+  private func averageLight(_ buffer: CVPixelBuffer) -> [String: Double]? {
+    let image = CIImage(cvPixelBuffer: buffer)
+    guard let filter = CIFilter(name: "CIAreaAverage", parameters: [
+      kCIInputImageKey: image,
+      kCIInputExtentKey: CIVector(cgRect: image.extent)
+    ]), let output = filter.outputImage else { return nil }
+    var px = [UInt8](repeating: 0, count: 4)
+    ciContext.render(
+      output, toBitmap: &px, rowBytes: 4,
+      bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+      format: .RGBA8, colorSpace: nil)
+    let r = Double(px[0]) / 255, g = Double(px[1]) / 255, b = Double(px[2]) / 255
+    return ["lum": 0.299 * r + 0.587 * g + 0.114 * b, "warmth": r - b]
   }
 
   private static func downsample(_ buffer: CVPixelBuffer, to size: Int) -> [Double] {
@@ -380,7 +428,7 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
 
   // MARK: - Captura
 
-  func capture(crop: [Double]?, saveCrop: Bool, promise: Promise) {
+  func capture(crop: [Double]?, saveCrop: Bool, review: Bool, promise: Promise) {
     sessionQueue.async { [weak self] in
       guard let self else {
         promise.reject("E_GONE", "A câmera foi fechada")
@@ -409,7 +457,11 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
           return
         }
         DispatchQueue.global(qos: .userInitiated).async {
-          Self.save(data: data, crop: crop, saveCrop: saveCrop, promise: promise)
+          if review {
+            Self.keepForReview(data: data, promise: promise)
+          } else {
+            Self.save(data: data, crop: crop, saveCrop: saveCrop, promise: promise)
+          }
         }
       }
       self.storeDelegate(id, delegate)
@@ -460,6 +512,27 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     }
   }
 
+  /// Guarda a foto num arquivo temporário para o editor de estilos. Só vai para a galeria no Salvar.
+  private static func keepForReview(data: Data, promise: Promise) {
+    let ext = data.starts(with: [0xFF, 0xD8]) ? "jpg" : "heic"
+    let name = "moldura-captura-\(Int(Date().timeIntervalSince1970 * 1000)).\(ext)"
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    do {
+      try data.write(to: url)
+    } catch {
+      promise.reject("E_WRITE", "Não foi possível guardar a foto: \(error.localizedDescription)")
+      return
+    }
+    let image = UIImage(data: data)
+    promise.resolve([
+      "path": url.absoluteString,
+      "uri": image.flatMap { writeThumbnail($0) } ?? "",
+      "width": Double((image?.size.width ?? 0) * (image?.scale ?? 1)),
+      "height": Double((image?.size.height ?? 0) * (image?.scale ?? 1)),
+      "savedCrop": false
+    ])
+  }
+
   private static func cropped(_ image: UIImage, _ crop: [Double]) -> Data? {
     let size = image.size
     let x = max(0, min(1, crop[0]))
@@ -479,7 +552,7 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     return output.jpegData(compressionQuality: 0.95)
   }
 
-  private static func writeThumbnail(_ image: UIImage) -> String? {
+  static func writeThumbnail(_ image: UIImage) -> String? {
     let targetWidth: CGFloat = 240
     let ratio = image.size.height / max(1, image.size.width)
     let size = CGSize(width: targetWidth, height: targetWidth * ratio)

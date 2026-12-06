@@ -8,6 +8,8 @@ struct CaptureOptions: Record {
   @Field var crop: [Double]? = nil
   /// Salva também a versão recortada, além da foto inteira.
   @Field var saveCrop: Bool = false
+  /// Guarda a foto num arquivo temporário para o editor, sem salvar na galeria.
+  @Field var review: Bool = false
 }
 
 private let settingsKey = "moldura.settings.v1"
@@ -63,6 +65,22 @@ public class MolduraCameraModule: Module {
       UserDefaults.standard.set(json, forKey: settingsKey)
     }
 
+    AsyncFunction("renderLooks") { (path: String, maxSide: Double) -> [String: String] in
+      return try Looks.renderAll(path: path, maxSide: CGFloat(maxSide))
+    }
+
+    AsyncFunction("renderLook") { (path: String, look: String, maxSide: Double) -> String in
+      return try Looks.render(path: path, look: look, maxSide: CGFloat(maxSide))
+    }
+
+    AsyncFunction("saveEdited") { (path: String, look: String, crop: [Double]?, saveCrop: Bool, promise: Promise) in
+      Looks.save(path: path, look: look, crop: crop, saveCrop: saveCrop, promise: promise)
+    }
+
+    Function("discardCapture") { (path: String) in
+      Looks.discard(path: path)
+    }
+
     View(MolduraCameraView.self) {
       Events("onScene", "onReady", "onCameraError")
 
@@ -79,7 +97,7 @@ public class MolduraCameraModule: Module {
       }
 
       AsyncFunction("capturePhoto") { (view: MolduraCameraView, options: CaptureOptions, promise: Promise) in
-        view.capture(crop: options.crop, saveCrop: options.saveCrop, promise: promise)
+        view.capture(crop: options.crop, saveCrop: options.saveCrop, review: options.review, promise: promise)
       }
     }
   }

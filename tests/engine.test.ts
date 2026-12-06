@@ -32,7 +32,7 @@ describe('analyzeScene', () => {
 describe('FrameTracker', () => {
   it('sugere um frame que põe o assunto perto de um ponto dos terços', () => {
     const tracker = new FrameTracker();
-    const out = tracker.update(analyzeScene(blobScene(0.5, 0.5)), 'thirds', '4:3');
+    const out = tracker.update(analyzeScene(blobScene(0.5, 0.5)), 'thirds', '3:4');
     expect(out.frame).not.toBeNull();
     const f = out.frame!;
     const u = (0.5 - f.x) / f.w;
@@ -44,21 +44,21 @@ describe('FrameTracker', () => {
 
   it('no modo Centro, mantém o assunto no meio do frame', () => {
     const tracker = new FrameTracker();
-    const f = tracker.update(analyzeScene(blobScene(0.4, 0.45)), 'center', '4:3').frame!;
+    const f = tracker.update(analyzeScene(blobScene(0.4, 0.45)), 'center', '3:4').frame!;
     expect((0.4 - f.x) / f.w).toBeCloseTo(0.5, 1);
   });
 
   it('não sugere frame sem assunto claro', () => {
     const tracker = new FrameTracker();
-    expect(tracker.update(analyzeScene(flatScene()), 'auto', '4:3').frame).toBeNull();
+    expect(tracker.update(analyzeScene(flatScene()), 'auto', '3:4').frame).toBeNull();
   });
 
   it('o frame acompanha a cena quando o celular se move', () => {
     const tracker = new FrameTracker();
-    const a = tracker.update(analyzeScene(blobScene(0.5, 0.5, { t: 0 })), 'thirds', '4:3').frame!;
+    const a = tracker.update(analyzeScene(blobScene(0.5, 0.5, { t: 0 })), 'thirds', '3:4').frame!;
     let b = a;
     for (let k = 1; k <= 12; k++) {
-      b = tracker.update(analyzeScene(blobScene(0.4, 0.5, { t: k * 125 })), 'thirds', '4:3').frame!;
+      b = tracker.update(analyzeScene(blobScene(0.4, 0.5, { t: k * 125 })), 'thirds', '3:4').frame!;
     }
     expect(b.x - a.x).toBeCloseTo(-0.1, 1);
   });
@@ -68,7 +68,7 @@ describe('FrameTracker', () => {
     const frames = [];
     for (let k = 0; k < 40; k++) {
       const jitter = (k % 2 === 0 ? 1 : -1) * 0.004;
-      frames.push(tracker.update(analyzeScene(blobScene(0.5 + jitter, 0.5, { t: k * 125 })), 'auto', '4:3').frame!);
+      frames.push(tracker.update(analyzeScene(blobScene(0.5 + jitter, 0.5, { t: k * 125 })), 'auto', '3:4').frame!);
     }
     const tail = frames.slice(10);
     for (let k = 1; k < tail.length; k++) {
@@ -78,7 +78,7 @@ describe('FrameTracker', () => {
 });
 
 describe('computeGuide', () => {
-  const viewer = viewerRect('4:3');
+  const viewer = viewerRect('3:4');
 
   it('encaixa quando o frame coincide com o visor e o celular está nivelado', () => {
     const g = computeGuide(viewer, viewer, 0.5, 'media', true);
@@ -92,7 +92,7 @@ describe('computeGuide', () => {
 
   it('manda mover para a direita quando o frame está à direita', () => {
     const frame = { ...viewer, x: viewer.x + 0.2 };
-    expect(computeGuide(frame, viewer, 0, 'media', true).message).toBe('Mova para a direita');
+    expect(computeGuide(frame, viewer, 0, 'media', true).message).toBe('Mova o celular para a direita');
   });
 
   it('manda aproximar quando o frame é menor que o visor', () => {
@@ -105,9 +105,8 @@ describe('formatZoom', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { formatZoom } = require('../src/ui/ZoomBar') as typeof import('../src/ui/ZoomBar');
   it('escreve os atalhos como o app Câmera', () => {
-    expect(formatZoom(0.5, false)).toBe(',5');
-    expect(formatZoom(1, true)).toBe('1×');
-    expect(formatZoom(2, false)).toBe('2');
-    expect(formatZoom(1.5, false)).toBe('1,5');
+    expect(formatZoom(0.5)).toBe(',5×');
+    expect(formatZoom(1)).toBe('1×');
+    expect(formatZoom(1.6)).toBe('1,6×');
   });
 });

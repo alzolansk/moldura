@@ -8,17 +8,17 @@ export const PHOTO_H = 4 / 3;
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Point = { x: number; y: number };
 
-export type AspectKey = '4:3' | '3:2' | '1:1' | '9:16';
+export type AspectKey = '3:4' | '4:5' | '1:1' | '9:16';
 
 /** Largura sobre altura do frame em retrato. */
 export const ASPECT_RATIO: Record<AspectKey, number> = {
-  '4:3': 3 / 4,
-  '3:2': 2 / 3,
+  '3:4': 3 / 4,
+  '4:5': 4 / 5,
   '1:1': 1,
   '9:16': 9 / 16,
 };
 
-export const ASPECT_KEYS: AspectKey[] = ['4:3', '3:2', '1:1', '9:16'];
+export const ASPECT_KEYS: AspectKey[] = ['3:4', '4:5', '1:1', '9:16'];
 
 /** Maior retângulo da proporção pedida, centrado na foto: é o "visor" que precisa encaixar no frame. */
 export function viewerRect(aspect: AspectKey): Rect {

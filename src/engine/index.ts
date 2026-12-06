@@ -4,3 +4,6 @@ export * from './candidates';
 export * from './score';
 export * from './stabilize';
 export * from './guide';
+export * from './labels';
+export * from './light';
+export * from './flow';

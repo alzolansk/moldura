@@ -15,13 +15,15 @@ Para gerar um build novo: Actions > iOS IPA > Run workflow, ou crie uma tag `mol
 
 ## Como usar
 
-- Aponte a câmera: um retângulo tracejado aparece com o frame sugerido e um ponto marca o assunto.
-- Siga a frase e a seta ("mova para a esquerda", "aproxime", "nivele o horizonte").
-- Quando o visor encaixa, o frame fica verde, o iPhone vibra e a foto sai depois de meio segundo (botão AUTO).
-- Toque no frame para travar a sugestão. Toque de novo para liberar.
-- Modos: Auto, Terços e Centro. Proporções: 4:3, 3:2, 1:1 e 9:16.
-- Atalhos de zoom sobre o visor (,5 / 1× / 2 / 3 / 5, conforme o iPhone): cada um usa uma lente física ou o 2x de resolução nativa do sensor de 48 MP, como no app Câmera.
-- Ajustes (engrenagem): sensibilidade do encaixe, vibração, grade, captura automática e salvar também o recorte.
+1. Aponte a câmera e toque em **✦**. Segure firme: a contagem 3, 2, 1 lê a cena.
+2. Aparece um **alvo amarelo** com o nome do assunto. Siga a frase embaixo do visor ("Mova o celular para a direita").
+3. Com o alvo centralizado, o app **dá o zoom sozinho** até encaixar.
+4. Encaixou: a mira fica **verde**, o iPhone vibra, aparece um comentário sobre a luz e a foto sai (captura automática nos ajustes).
+5. No editor, escolha um **estilo** (Natural, Vívido, Dourado, Quente, Frio, Suave, Filme, Arquivo, P&B) e toque em **Salvar**, ou em **Apagar**.
+
+- Atalhos de zoom (,5× / 1× / 2× / 3× / 5×, conforme o iPhone) usam as lentes físicas ou o 2x de resolução nativa do sensor de 48 MP.
+- Proporção (3:4, 4:5, 1:1, 9:16) e grade no menu do canto do visor. Composição, sensibilidade, vibração e recorte na engrenagem.
+- Toque em ✕ para cancelar a leitura e em ↻ para ler outra cena.
 
 ## Desenvolvimento
 

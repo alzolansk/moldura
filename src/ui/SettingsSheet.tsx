@@ -1,7 +1,7 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Tolerance } from '../engine';
+import type { CompositionMode, Tolerance } from '../engine';
 import { useSettings } from '../store';
 import { Chips } from './Chips';
 import { colors } from './theme';
@@ -22,6 +22,17 @@ export function SettingsSheet({ visible, onClose }: Props) {
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={styles.body}>
+          <Row label="Composição" hint="Automático escolhe Centro em cenas simétricas e Terços nas outras.">
+            <Chips<CompositionMode>
+              options={[
+                { value: 'auto', label: 'Automático' },
+                { value: 'thirds', label: 'Terços' },
+                { value: 'center', label: 'Centro' },
+              ]}
+              value={s.mode}
+              onChange={(mode) => s.set({ mode })}
+            />
+          </Row>
           <Row label="Sensibilidade do encaixe" hint="Alta pede um encaixe mais preciso antes de fotografar.">
             <Chips<Tolerance>
               options={[
@@ -35,7 +46,7 @@ export function SettingsSheet({ visible, onClose }: Props) {
           </Row>
           <SwitchRow
             label="Captura automática"
-            hint="Tira a foto sozinha depois de meio segundo encaixada."
+            hint="Tira a foto sozinha quando o frame trava."
             value={s.autoCapture}
             onChange={(autoCapture) => s.set({ autoCapture })}
           />
@@ -48,7 +59,7 @@ export function SettingsSheet({ visible, onClose }: Props) {
             onChange={(saveCrop) => s.set({ saveCrop })}
           />
           <Text style={styles.footer}>
-            Moldura v0.1. Tudo roda no iPhone: nenhuma foto sai do aparelho. Toque no frame para travar a sugestão.
+            Moldura v0.2. Tudo roda no iPhone: nenhuma foto sai do aparelho. Toque em ✦ para ler a cena e siga o alvo amarelo.
           </Text>
         </ScrollView>
       </View>

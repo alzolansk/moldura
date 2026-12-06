@@ -65,7 +65,7 @@ export function computeGuide(
   if (fit) {
     message = 'Segure firme';
   } else if (dirs.length > 0) {
-    message = `Mova ${dirs.join(' e ')}`;
+    message = `Mova o celular ${dirs.join(' e ')}`;
     showArrow = true;
   } else if (scale < 0.93) {
     message = 'Aproxime';

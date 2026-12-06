@@ -5,35 +5,40 @@ import { colors } from './theme';
 
 type Props = {
   options: ZoomOption[];
+  /** Fator atual do dispositivo. */
   zoom: number;
+  /** Fator do dispositivo vezes isto dá o valor mostrado. */
+  multiplier: number;
   onChange: (factor: number) => void;
 };
 
-/** "0,5" / "1" / "2" e o selecionado com "×", como no app Câmera. */
-export function formatZoom(display: number, selected: boolean): string {
+/** ",5×" / "1×" / "1,6×", como no app Câmera em português. */
+export function formatZoom(display: number): string {
   let text: string;
   if (display < 1) text = `,${Math.round(display * 10)}`;
   else if (Math.abs(display - Math.round(display)) < 0.05) text = String(Math.round(display));
   else text = display.toFixed(1).replace('.', ',');
-  return selected ? `${text}×` : text;
+  return `${text}×`;
 }
 
-/** O atalho mais próximo do zoom atual fica destacado. */
-function selectedIndex(options: ZoomOption[], zoom: number): number {
+function nearestIndex(options: ZoomOption[], zoom: number): number {
   let best = 0;
   for (let i = 1; i < options.length; i++) {
-    if (Math.abs(options[i].factor - zoom) < Math.abs(options[best].factor - zoom)) best = i;
+    if (Math.abs(Math.log(options[i].factor / zoom)) < Math.abs(Math.log(options[best].factor / zoom))) best = i;
   }
   return best;
 }
 
-export function ZoomBar({ options, zoom, onChange }: Props) {
+/** Atalhos de zoom. Quando o zoom automático para entre lentes, o atalho mais próximo mostra o valor real. */
+export function ZoomBar({ options, zoom, multiplier, onChange }: Props) {
   if (options.length < 2) return null;
-  const sel = selectedIndex(options, zoom);
+  const sel = nearestIndex(options, zoom);
+  const exact = Math.abs(options[sel].factor - zoom) / options[sel].factor < 0.03;
   return (
     <View style={styles.bar}>
       {options.map((o, i) => {
         const active = i === sel;
+        const display = active && !exact ? zoom * multiplier : o.display;
         return (
           <Pressable
             key={o.factor}
@@ -41,7 +46,7 @@ export function ZoomBar({ options, zoom, onChange }: Props) {
             hitSlop={4}
             style={[styles.button, active && styles.buttonActive]}
           >
-            <Text style={[styles.label, active && styles.labelActive]}>{formatZoom(o.display, active)}</Text>
+            <Text style={[styles.label, active && styles.labelActive]}>{formatZoom(display)}</Text>
           </Pressable>
         );
       })}
@@ -50,23 +55,16 @@ export function ZoomBar({ options, zoom, onChange }: Props) {
 }
 
 const styles = StyleSheet.create({
-  bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    padding: 4,
-    borderRadius: 24,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-  },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   button: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(44,44,46,0.9)',
   },
-  buttonActive: { width: 40, height: 40, borderRadius: 20 },
-  label: { color: colors.text, fontSize: 12, fontWeight: '700' },
-  labelActive: { color: colors.chipActive, fontSize: 13 },
+  buttonActive: { backgroundColor: 'rgba(255,214,10,0.16)' },
+  label: { color: 'rgba(255,255,255,0.75)', fontSize: 11, fontWeight: '600' },
+  labelActive: { color: colors.yellow, fontWeight: '700' },
 });

@@ -4,7 +4,6 @@ import {
   AppState,
   Image,
   Linking,
-  type GestureResponderEvent,
   Pressable,
   StyleSheet,
   Text,
@@ -18,64 +17,50 @@ import {
   type MolduraCameraHandle,
   MolduraCameraView,
   type RawScene,
-  type ZoomOption,
+  type ReadyEvent,
 } from '../../modules/moldura-camera';
 import {
-  ASPECT_KEYS,
-  type AspectKey,
-  type CompositionMode,
   FrameTracker,
-  type Guide,
+  type FlowOutput,
   PHOTO_H,
-  type Point,
   type Rect,
+  ShotFlow,
   analyzeScene,
   computeGuide,
   toPhotoCrop,
   viewerRect,
 } from '../engine';
 import { useSettings } from '../store';
-import { Chips } from './Chips';
+import { AspectMenu } from './AspectMenu';
+import { CenterMarks } from './CenterMarks';
 import { FrameOverlay } from './FrameOverlay';
-import { Guides } from './Guides';
+import { ReviewScreen } from './ReviewScreen';
 import { SettingsSheet } from './SettingsSheet';
-import { ZoomBar } from './ZoomBar';
 import { ViewerOverlay } from './ViewerOverlay';
-import { colors } from './theme';
+import { ZoomBar } from './ZoomBar';
+import { colors, shadow } from './theme';
 
-const TOP_BAR = 52;
-const BOTTOM_MIN = 170;
-/** Tempo encaixado (ms) antes da captura automática. */
-const FIT_HOLD_MS = 500;
+const BOTTOM_MIN = 196;
 
-type ViewState = {
+type Ui = {
   frame: Rect | null;
-  subject: Point | null;
   viewer: Rect;
-  guide: Guide;
   tilt: number | null;
-  locked: boolean;
+  flow: FlowOutput;
 };
 
-const MODE_OPTIONS: { value: CompositionMode; label: string }[] = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'thirds', label: 'Terços' },
-  { value: 'center', label: 'Centro' },
-];
+type ZoomInfo = ReadyEvent & { multiplier: number };
 
-const ASPECT_OPTIONS: { value: AspectKey; label: string }[] = ASPECT_KEYS.map((k) => ({ value: k, label: k }));
+type Review = { path: string; preview: string; crop: Rect | null };
 
-function initialView(aspect: AspectKey): ViewState {
-  const viewer = viewerRect(aspect);
-  return {
-    frame: null,
-    subject: null,
-    viewer,
-    guide: computeGuide(null, viewer, null, 'media', true),
-    tilt: null,
-    locked: false,
-  };
-}
+const IDLE: FlowOutput = {
+  phase: 'idle',
+  countdown: null,
+  message: 'Toque em ✦ para ler a cena',
+  tone: 'muted',
+  showFrame: false,
+  label: null,
+};
 
 export function CameraScreen() {
   const insets = useSafeAreaInsets();
@@ -86,25 +71,32 @@ export function CameraScreen() {
 
   const cameraRef = useRef<MolduraCameraHandle>(null);
   const tracker = useRef(new FrameTracker()).current;
-  const [view, setView] = useState<ViewState>(() => initialView(settings.aspect));
+  const flow = useRef(new ShotFlow(tracker)).current;
+
+  const [ui, setUi] = useState<Ui>(() => ({ frame: null, viewer: viewerRect(settings.aspect), tilt: null, flow: IDLE }));
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [thumb, setThumb] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [zoomOptions, setZoomOptions] = useState<ZoomOption[]>([]);
+  const [zoomInfo, setZoomInfo] = useState<ZoomInfo | null>(null);
   const [zoom, setZoom] = useState<number | undefined>(undefined);
+  const [developing, setDeveloping] = useState(false);
+  const [review, setReview] = useState<Review | null>(null);
   const flash = useRef(new Animated.Value(0)).current;
 
-  const fitSince = useRef<number | null>(null);
-  const autoBlocked = useRef(false);
-  const capturing = useRef(false);
-  const lastHaptic = useRef(0);
+  const zoomRef = useRef<number | undefined>(undefined);
+  zoomRef.current = zoom;
+  const zoomInfoRef = useRef<ZoomInfo | null>(null);
+  zoomInfoRef.current = zoomInfo;
+  const lastT = useRef(0);
   const lastFrame = useRef<Rect | null>(null);
+  const lastPhase = useRef(flow.phase);
+  const capturing = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Visor 3:4 o maior possível, deixando espaço para os controles.
-  const maxCamH = height - insets.top - insets.bottom - TOP_BAR - BOTTOM_MIN;
+  // Visor 3:4 com a largura toda, deixando espaço para os controles embaixo.
+  const maxCamH = height - insets.top - insets.bottom - BOTTOM_MIN;
   let camW = width;
   let camH = camW * PHOTO_H;
   if (camH > maxCamH) {
@@ -119,152 +111,185 @@ export function CameraScreen() {
   }, []);
 
   useEffect(() => {
-    tracker.reset();
-    fitSince.current = null;
-    autoBlocked.current = false;
+    flow.cancel(lastT.current);
     lastFrame.current = null;
-    setView(initialView(settings.aspect));
-  }, [settings.mode, settings.aspect, tracker]);
+    setUi({ frame: null, viewer: viewerRect(settings.aspect), tilt: null, flow: IDLE });
+  }, [settings.mode, settings.aspect, flow]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 1800);
+    toastTimer.current = setTimeout(() => setToast(null), 2000);
   }, []);
 
   const capture = useCallback(async () => {
     if (capturing.current || !cameraRef.current) return;
     capturing.current = true;
+    flow.capturing(lastT.current);
+    const crop = lastFrame.current;
+    setDeveloping(true);
     Animated.sequence([
       Animated.timing(flash, { toValue: 1, duration: 60, useNativeDriver: true }),
       Animated.timing(flash, { toValue: 0, duration: 220, useNativeDriver: true }),
     ]).start();
     try {
-      const s = settingsRef.current;
-      const region = lastFrame.current ?? viewerRect(s.aspect);
-      const result = await cameraRef.current.capturePhoto({ crop: toPhotoCrop(region), saveCrop: s.saveCrop });
-      if (result.uri) setThumb(result.uri);
-      showToast(result.savedCrop ? 'Foto e recorte salvos' : 'Foto salva na galeria');
+      const result = await cameraRef.current.capturePhoto({ review: true });
+      if (result.path) setReview({ path: result.path, preview: result.uri, crop });
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      showToast(`Não salvou: ${message}`);
+      showToast(`Não fotografou: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
+      setDeveloping(false);
       capturing.current = false;
+      flow.done(lastT.current);
+      setUi((u) => ({ ...u, frame: null, flow: { ...IDLE, message: 'Toque em ↻ para ler outra cena' } }));
     }
-  }, [flash, showToast]);
+  }, [flash, flow, showToast]);
 
   const onScene = useCallback(
     (raw: RawScene) => {
+      lastT.current = raw.t;
       const s = settingsRef.current;
       const scene = analyzeScene(raw);
       const out = tracker.update(scene, s.mode, s.aspect);
       const guide = computeGuide(out.frame, out.viewer, scene.tilt, s.tolerance, out.confident);
+      const zi = zoomInfoRef.current;
+      const z = zoomRef.current;
+      // Zoom automático até a lente mais longa (ou 3x digital em aparelhos de uma lente só).
+      const maxAuto = zi
+        ? Math.min(zi.maxZoom ?? 10, Math.max(...zi.zoomOptions.map((o) => o.factor), (zi.minZoom ?? 1) * 3))
+        : 1;
+      const fo = flow.update({
+        now: raw.t,
+        out,
+        guide,
+        labels: raw.labels,
+        light: raw.light,
+        zoom: zi && z != null ? { zoom: z, min: zi.minZoom ?? 1, max: maxAuto } : null,
+        autoCapture: s.autoCapture,
+        tolerance: s.tolerance,
+      });
       lastFrame.current = out.frame;
 
-      if (guide.fit) {
-        if (fitSince.current == null) {
-          fitSince.current = raw.t;
-          if (s.haptics && raw.t - lastHaptic.current > 1000) {
-            lastHaptic.current = raw.t;
-            MolduraCamera.haptic('success');
-          }
-        } else if (s.autoCapture && !autoBlocked.current && raw.t - fitSince.current >= FIT_HOLD_MS) {
-          autoBlocked.current = true;
-          void capture();
-        }
-      } else {
-        fitSince.current = null;
-        autoBlocked.current = false;
+      if (fo.notice) showToast(fo.notice);
+      if (fo.zoomTo != null) setZoom(fo.zoomTo);
+      if (s.haptics) {
+        if (fo.phase === 'locked' && lastPhase.current !== 'locked') MolduraCamera.haptic('success');
+        if (fo.phase === 'targeting' && lastPhase.current === 'scanning') MolduraCamera.haptic('light');
       }
+      lastPhase.current = fo.phase;
+      if (fo.capture) void capture();
 
-      setView({
-        frame: out.frame,
-        subject: out.confident ? scene.subject : null,
-        viewer: out.viewer,
-        guide,
-        tilt: scene.tilt,
-        locked: out.locked,
-      });
+      setUi({ frame: fo.showFrame ? out.frame : null, viewer: out.viewer, tilt: scene.tilt, flow: fo });
     },
-    [tracker, capture]
+    [tracker, flow, capture, showToast]
   );
 
-  const changeZoom = useCallback(
-    (factor: number) => {
-      setZoom(factor);
-      // A cena muda inteira com a troca de lente: recomeça a sugestão.
-      tracker.reset();
-      fitSince.current = null;
-      autoBlocked.current = false;
-      lastFrame.current = null;
+  const onScanButton = useCallback(() => {
+    if (flow.phase === 'idle') {
+      flow.startScan(lastT.current);
       if (settingsRef.current.haptics) MolduraCamera.haptic('light');
+    } else if (flow.phase !== 'capturing') {
+      flow.cancel(lastT.current);
+      setUi((u) => ({ ...u, frame: null, flow: IDLE }));
+    }
+  }, [flow]);
+
+  const onSave = useCallback(
+    async (look: string) => {
+      if (!review) return;
+      const s = settingsRef.current;
+      try {
+        const crop = review.crop ?? viewerRect(s.aspect);
+        const res = await MolduraCamera.saveEdited(review.path, look, toPhotoCrop(crop), s.saveCrop);
+        if (res.uri) setThumb(res.uri);
+        setReview(null);
+        showToast(res.savedCrop ? 'Foto e recorte salvos' : 'Foto salva na galeria');
+      } catch (e) {
+        showToast(`Não salvou: ${e instanceof Error ? e.message : String(e)}`);
+      }
     },
-    [tracker]
+    [review, showToast]
   );
 
-  const onTapViewer = useCallback(
-    (e: GestureResponderEvent) => {
-      const f = lastFrame.current;
-      if (!f) return;
-      const x = e.nativeEvent.locationX / unit;
-      const y = e.nativeEvent.locationY / unit;
-      const inside = x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h;
-      if (!inside && !tracker.locked) return;
-      tracker.setLocked(!tracker.locked);
-      setView((v) => ({ ...v, locked: tracker.locked }));
-      if (settingsRef.current.haptics) MolduraCamera.haptic('light');
-      showToast(tracker.locked ? 'Frame travado' : 'Frame liberado');
-    },
-    [tracker, unit, showToast]
-  );
+  const onDelete = useCallback(() => {
+    if (review) MolduraCamera.discardCapture(review.path);
+    setReview(null);
+  }, [review]);
+
+  const phase = ui.flow.phase;
+  const scanIcon = phase === 'idle' ? (flow.hasShot ? '↻' : '✦') : '✕';
+  const toneColor = ui.flow.tone === 'green' ? colors.green : ui.flow.tone === 'yellow' ? colors.yellow : colors.muted;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      <View style={styles.topBar}>
-        <Chips options={MODE_OPTIONS} value={settings.mode} onChange={(mode) => settings.set({ mode })} />
-        <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} style={styles.gear}>
-          <Text style={styles.gearText}>⚙︎</Text>
-        </Pressable>
-      </View>
-
-      <Pressable onPress={onTapViewer} style={[styles.camera, { width: camW, height: camH }]}>
+      <View style={[styles.camera, { width: camW, height: camH }]}>
         <MolduraCameraView
           ref={cameraRef}
           style={StyleSheet.absoluteFill}
-          active={appActive && !settingsOpen}
+          active={appActive && !settingsOpen && !review}
           analysisRate={8}
           zoomFactor={zoom}
           onScene={(e) => onScene(e.nativeEvent)}
           onReady={(e) => {
+            const r = e.nativeEvent;
             setCameraError(null);
-            setZoomOptions(e.nativeEvent.zoomOptions ?? []);
-            if (typeof e.nativeEvent.zoom === 'number') setZoom(e.nativeEvent.zoom);
+            const options = r.zoomOptions ?? [];
+            const multiplier =
+              r.displayMultiplier ?? (options.length > 0 ? options[0].display / options[0].factor : 1);
+            setZoomInfo({ ...r, zoomOptions: options, multiplier });
+            if (typeof r.zoom === 'number') setZoom(r.zoom);
           }}
           onCameraError={(e) => setCameraError(e.nativeEvent.message)}
         />
-        <ViewerOverlay viewer={view.viewer} unit={unit} grid={settings.grid} />
-        <FrameOverlay
-          frame={view.frame}
-          subject={view.subject}
-          unit={unit}
-          fit={view.guide.fit}
-          locked={view.locked}
+        <ViewerOverlay viewer={ui.viewer} unit={unit} grid={settings.grid} />
+        <FrameOverlay frame={ui.frame} label={ui.flow.label} unit={unit} />
+        <CenterMarks
+          phase={phase}
+          countdown={ui.flow.countdown}
+          tilt={ui.tilt}
+          label={ui.flow.label}
+          developing={developing}
         />
-        <Guides guide={view.guide} tilt={view.tilt} />
-        <View pointerEvents="box-none" style={styles.zoomRow}>
-          <ZoomBar options={zoomOptions} zoom={zoom ?? 1} onChange={changeZoom} />
-        </View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, { opacity: flash }]} />
         {cameraError && (
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>{cameraError}</Text>
           </View>
         )}
-      </Pressable>
+
+        <View style={styles.topBar} pointerEvents="box-none">
+          <AspectMenu
+            aspect={settings.aspect}
+            grid={settings.grid}
+            onAspect={(aspect) => settings.set({ aspect })}
+            onGrid={(grid) => settings.set({ grid })}
+          />
+          <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} style={styles.gear}>
+            <Text style={styles.gearText}>⚙︎</Text>
+          </Pressable>
+        </View>
+      </View>
 
       <View style={styles.bottom}>
-        <Chips options={ASPECT_OPTIONS} value={settings.aspect} onChange={(aspect) => settings.set({ aspect })} />
-        <View style={styles.shutterRow}>
+        <Text numberOfLines={1} style={[styles.status, { color: toneColor }]}>
+          {ui.flow.message}
+        </Text>
+
+        <View style={styles.zoomRow}>
+          {zoomInfo && (
+            <ZoomBar
+              options={zoomInfo.zoomOptions}
+              zoom={zoom ?? 1}
+              multiplier={zoomInfo.multiplier}
+              onChange={(f) => {
+                setZoom(f);
+                if (settings.haptics) MolduraCamera.haptic('light');
+              }}
+            />
+          )}
+        </View>
+
+        <View style={styles.controls}>
           <Pressable
             style={styles.thumb}
             onPress={() => {
@@ -278,26 +303,33 @@ export function CameraScreen() {
             onPress={() => void capture()}
             style={({ pressed }) => [
               styles.shutter,
-              view.guide.fit && { borderColor: colors.fit },
+              phase === 'locked' && { borderColor: colors.green },
               pressed && { transform: [{ scale: 0.94 }] },
             ]}
           >
             <View style={styles.shutterInner} />
           </Pressable>
 
-          <Pressable
-            onPress={() => settings.set({ autoCapture: !settings.autoCapture })}
-            style={[styles.autoPill, settings.autoCapture && styles.autoPillOn]}
-          >
-            <Text style={[styles.autoText, settings.autoCapture && styles.autoTextOn]}>AUTO</Text>
+          <Pressable onPress={onScanButton} hitSlop={8} style={styles.scan}>
+            <Text style={[styles.scanText, scanIcon === '✕' && styles.scanCancel]}>{scanIcon}</Text>
           </Pressable>
         </View>
       </View>
 
       {toast && (
-        <View pointerEvents="none" style={[styles.toast, { bottom: insets.bottom + BOTTOM_MIN + 64 }]}>
+        <View pointerEvents="none" style={[styles.toast, { top: insets.top + camH - 56 }]}>
           <Text style={styles.toastText}>{toast}</Text>
         </View>
+      )}
+
+      {review && (
+        <ReviewScreen
+          path={review.path}
+          preview={review.preview}
+          insets={insets}
+          onSave={onSave}
+          onDelete={onDelete}
+        />
       )}
 
       <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
@@ -307,19 +339,20 @@ export function CameraScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg, alignItems: 'center' },
-  topBar: {
-    height: TOP_BAR,
-    alignSelf: 'stretch',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-  },
-  gear: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  gearText: { color: colors.text, fontSize: 24 },
   camera: { overflow: 'hidden', backgroundColor: '#111' },
   flash: { backgroundColor: '#FFFFFF' },
-  zoomRow: { position: 'absolute', left: 0, right: 0, bottom: 14, alignItems: 'center' },
+  topBar: {
+    position: 'absolute',
+    top: 10,
+    left: 14,
+    right: 14,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    zIndex: 10,
+  },
+  gear: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
+  gearText: { color: colors.text, fontSize: 20, ...shadow },
   bottom: {
     flex: 1,
     alignSelf: 'stretch',
@@ -327,53 +360,60 @@ const styles = StyleSheet.create({
     justifyContent: 'space-evenly',
     minHeight: BOTTOM_MIN,
   },
-  shutterRow: {
+  status: { fontSize: 13, fontWeight: '600', paddingHorizontal: 24 },
+  zoomRow: { height: 40, justifyContent: 'center' },
+  controls: {
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 32,
+    paddingHorizontal: 36,
   },
   thumb: {
-    width: 54,
-    height: 54,
-    borderRadius: 10,
-    backgroundColor: colors.chip,
+    width: 46,
+    height: 46,
+    borderRadius: 8,
+    backgroundColor: '#1C1C1E',
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
   },
   thumbImage: { width: '100%', height: '100%' },
   shutter: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
+    width: 74,
+    height: 74,
+    borderRadius: 37,
     borderWidth: 4,
     borderColor: colors.text,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  shutterInner: { width: 62, height: 62, borderRadius: 31, backgroundColor: colors.text },
-  autoPill: {
-    width: 54,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: colors.chip,
+  shutterInner: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.text },
+  scan: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#1C1C1E',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  autoPillOn: { backgroundColor: colors.chipActive },
-  autoText: { color: colors.muted, fontSize: 12, fontWeight: '800' },
-  autoTextOn: { color: '#1A1400' },
+  scanText: { color: colors.yellow, fontSize: 20, fontWeight: '700' },
+  scanCancel: { color: colors.text, fontSize: 16 },
   toast: {
     position: 'absolute',
     alignSelf: 'center',
-    backgroundColor: 'rgba(30,30,30,0.92)',
+    backgroundColor: 'rgba(20,20,20,0.9)',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 18,
   },
-  toastText: { color: colors.text, fontSize: 14 },
+  toastText: { color: colors.text, fontSize: 13 },
   errorBox: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,

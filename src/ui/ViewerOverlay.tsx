@@ -32,8 +32,9 @@ export function ViewerOverlay({ viewer, unit, grid }: Props) {
   );
 }
 
+const line = 'rgba(255,255,255,0.28)';
 const styles = StyleSheet.create({
   mask: { position: 'absolute', backgroundColor: colors.scrim },
-  v: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.45)' },
-  h: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.45)' },
+  v: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: line },
+  h: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: line },
 });

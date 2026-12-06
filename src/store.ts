@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 import { MolduraCamera } from '../modules/moldura-camera';
-import type { AspectKey, CompositionMode, Tolerance } from './engine';
+import { ASPECT_KEYS, type AspectKey, type CompositionMode, type Tolerance } from './engine';
 
 export type Settings = {
   mode: CompositionMode;
@@ -15,7 +15,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'auto',
-  aspect: '4:3',
+  aspect: '3:4',
   autoCapture: true,
   grid: true,
   haptics: true,
@@ -26,7 +26,12 @@ export const DEFAULT_SETTINGS: Settings = {
 function load(): Settings {
   try {
     const json = MolduraCamera.loadSettings();
-    if (json) return { ...DEFAULT_SETTINGS, ...(JSON.parse(json) as Partial<Settings>) };
+    if (json) {
+      const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(json) as Partial<Settings>) };
+      // Proporções antigas (4:3, 3:2) voltam ao padrão.
+      if (!ASPECT_KEYS.includes(saved.aspect)) saved.aspect = DEFAULT_SETTINGS.aspect;
+      return saved;
+    }
   } catch {
     // Ajustes corrompidos ou módulo ausente: volta ao padrão.
   }

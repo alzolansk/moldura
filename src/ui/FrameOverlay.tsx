@@ -1,19 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { type Point, type Rect, lerpRect } from '../engine';
-import { colors } from './theme';
+import { type Rect, lerpRect } from '../engine';
+import { colors, shadow } from './theme';
 
 type Props = {
   frame: Rect | null;
-  subject: Point | null;
+  label: string | null;
   unit: number;
-  fit: boolean;
-  locked: boolean;
 };
 
-/** Desenha o frame sugerido e interpola a posição a cada quadro de tela para ele deslizar. */
-export function FrameOverlay({ frame, subject, unit, fit, locked }: Props) {
+/** Alvo amarelo com o nome do assunto embaixo. Interpola a cada quadro de tela para deslizar. */
+export function FrameOverlay({ frame, label, unit }: Props) {
   const target = useRef<Rect | null>(frame);
   target.current = frame;
   const [current, setCurrent] = useState<Rect | null>(frame);
@@ -36,36 +34,20 @@ export function FrameOverlay({ frame, subject, unit, fit, locked }: Props) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const color = fit ? colors.fit : colors.frame;
+  if (!current) return null;
+  const left = current.x * unit;
+  const top = current.y * unit;
+  const width = current.w * unit;
+  const height = current.h * unit;
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {subject && (
-        <View
-          style={[
-            styles.dot,
-            { left: subject.x * unit - 4, top: subject.y * unit - 4, backgroundColor: fit ? colors.fit : colors.chipActive },
-          ]}
-        />
-      )}
-      {current && (
-        <View
-          style={[
-            styles.frame,
-            {
-              left: current.x * unit,
-              top: current.y * unit,
-              width: current.w * unit,
-              height: current.h * unit,
-              borderColor: color,
-              borderStyle: fit ? 'solid' : 'dashed',
-              borderWidth: fit ? 3 : 2,
-            },
-          ]}
-        >
-          {locked && <Text style={styles.lock}>🔒</Text>}
-        </View>
-      )}
+      <View style={[styles.frame, { left, top, width, height }]} />
+      {label ? (
+        <Text numberOfLines={1} style={[styles.label, { left: left - 40, width: width + 80, top: top + height + 6 }]}>
+          {label}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -74,18 +56,15 @@ const styles = StyleSheet.create({
   frame: {
     position: 'absolute',
     borderRadius: 6,
+    borderWidth: 2.5,
+    borderColor: colors.frame,
   },
-  dot: {
+  label: {
     position: 'absolute',
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    opacity: 0.85,
-  },
-  lock: {
-    position: 'absolute',
-    top: 6,
-    left: 6,
-    fontSize: 16,
+    textAlign: 'center',
+    color: colors.yellow,
+    fontSize: 12,
+    fontWeight: '600',
+    ...shadow,
   },
 });

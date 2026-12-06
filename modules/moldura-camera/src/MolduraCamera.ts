@@ -22,6 +22,10 @@ export type RawScene = {
   roll?: number;
   /** Componente z da gravidade: perto de ±1 quando o celular está deitado. */
   gz?: number;
+  /** O que o iPhone acha que é o assunto (identificadores em inglês do Vision), a cada ~0,5 s. */
+  labels?: { id: string; confidence: number }[];
+  /** Luz média da cena: luminância 0..1 e calor (vermelho menos azul, -1..1), a cada ~0,5 s. */
+  light?: { lum: number; warmth: number };
   width: number;
   height: number;
   t: number;
@@ -30,9 +34,14 @@ export type RawScene = {
 export type CaptureOptions = {
   crop?: [number, number, number, number];
   saveCrop?: boolean;
+  /** Guarda num arquivo temporário para o editor, em vez de salvar na galeria. */
+  review?: boolean;
 };
 
 export type CaptureResult = {
+  /** Arquivo da foto inteira (só com review). */
+  path?: string;
+  /** Miniatura. */
   uri: string;
   width: number;
   height: number;
@@ -42,7 +51,14 @@ export type CaptureResult = {
 /** Um atalho de zoom: fator do dispositivo e o valor que o app Câmera mostraria (0,5 / 1 / 2 / 3 / 5). */
 export type ZoomOption = { factor: number; display: number };
 
-export type ReadyEvent = { zoomOptions: ZoomOption[]; zoom: number };
+export type ReadyEvent = {
+  zoomOptions: ZoomOption[];
+  zoom: number;
+  minZoom?: number;
+  maxZoom?: number;
+  /** Fator do dispositivo vezes isto dá o zoom mostrado (0,5 / 1 / 2…). */
+  displayMultiplier?: number;
+};
 
 export type MolduraCameraHandle = {
   capturePhoto(options: CaptureOptions): Promise<CaptureResult>;
@@ -66,6 +82,15 @@ type NativeModuleShape = {
   haptic(kind: 'success' | 'light' | 'medium'): void;
   loadSettings(): string | null;
   saveSettings(json: string): void;
+  renderLooks(path: string, maxSide: number): Promise<Record<string, string>>;
+  renderLook(path: string, look: string, maxSide: number): Promise<string>;
+  saveEdited(
+    path: string,
+    look: string,
+    crop: number[] | null,
+    saveCrop: boolean
+  ): Promise<{ uri: string; savedCrop: boolean }>;
+  discardCapture(path: string): void;
 };
 
 export const MolduraCamera = requireNativeModule<NativeModuleShape>('MolduraCamera');
