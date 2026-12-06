@@ -74,6 +74,10 @@ public class MolduraCameraModule: Module {
         view.setAnalysisRate(hz ?? 8)
       }
 
+      Prop("zoomFactor") { (view: MolduraCameraView, factor: Double?) in
+        view.setZoom(factor)
+      }
+
       AsyncFunction("capturePhoto") { (view: MolduraCameraView, options: CaptureOptions, promise: Promise) in
         view.capture(crop: options.crop, saveCrop: options.saveCrop, promise: promise)
       }

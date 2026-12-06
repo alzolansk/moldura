@@ -18,6 +18,7 @@ import {
   type MolduraCameraHandle,
   MolduraCameraView,
   type RawScene,
+  type ZoomOption,
 } from '../../modules/moldura-camera';
 import {
   ASPECT_KEYS,
@@ -38,6 +39,7 @@ import { Chips } from './Chips';
 import { FrameOverlay } from './FrameOverlay';
 import { Guides } from './Guides';
 import { SettingsSheet } from './SettingsSheet';
+import { ZoomBar } from './ZoomBar';
 import { ViewerOverlay } from './ViewerOverlay';
 import { colors } from './theme';
 
@@ -90,6 +92,8 @@ export function CameraScreen() {
   const [thumb, setThumb] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [zoomOptions, setZoomOptions] = useState<ZoomOption[]>([]);
+  const [zoom, setZoom] = useState<number | undefined>(undefined);
   const flash = useRef(new Animated.Value(0)).current;
 
   const fitSince = useRef<number | null>(null);
@@ -185,6 +189,19 @@ export function CameraScreen() {
     [tracker, capture]
   );
 
+  const changeZoom = useCallback(
+    (factor: number) => {
+      setZoom(factor);
+      // A cena muda inteira com a troca de lente: recomeça a sugestão.
+      tracker.reset();
+      fitSince.current = null;
+      autoBlocked.current = false;
+      lastFrame.current = null;
+      if (settingsRef.current.haptics) MolduraCamera.haptic('light');
+    },
+    [tracker]
+  );
+
   const onTapViewer = useCallback(
     (e: GestureResponderEvent) => {
       const f = lastFrame.current;
@@ -216,8 +233,13 @@ export function CameraScreen() {
           style={StyleSheet.absoluteFill}
           active={appActive && !settingsOpen}
           analysisRate={8}
+          zoomFactor={zoom}
           onScene={(e) => onScene(e.nativeEvent)}
-          onReady={() => setCameraError(null)}
+          onReady={(e) => {
+            setCameraError(null);
+            setZoomOptions(e.nativeEvent.zoomOptions ?? []);
+            if (typeof e.nativeEvent.zoom === 'number') setZoom(e.nativeEvent.zoom);
+          }}
           onCameraError={(e) => setCameraError(e.nativeEvent.message)}
         />
         <ViewerOverlay viewer={view.viewer} unit={unit} grid={settings.grid} />
@@ -229,6 +251,9 @@ export function CameraScreen() {
           locked={view.locked}
         />
         <Guides guide={view.guide} tilt={view.tilt} />
+        <View pointerEvents="box-none" style={styles.zoomRow}>
+          <ZoomBar options={zoomOptions} zoom={zoom ?? 1} onChange={changeZoom} />
+        </View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, { opacity: flash }]} />
         {cameraError && (
           <View style={styles.errorBox}>
@@ -270,7 +295,7 @@ export function CameraScreen() {
       </View>
 
       {toast && (
-        <View pointerEvents="none" style={[styles.toast, { bottom: insets.bottom + BOTTOM_MIN + 8 }]}>
+        <View pointerEvents="none" style={[styles.toast, { bottom: insets.bottom + BOTTOM_MIN + 64 }]}>
           <Text style={styles.toastText}>{toast}</Text>
         </View>
       )}
@@ -294,6 +319,7 @@ const styles = StyleSheet.create({
   gearText: { color: colors.text, fontSize: 24 },
   camera: { overflow: 'hidden', backgroundColor: '#111' },
   flash: { backgroundColor: '#FFFFFF' },
+  zoomRow: { position: 'absolute', left: 0, right: 0, bottom: 14, alignItems: 'center' },
   bottom: {
     flex: 1,
     alignSelf: 'stretch',

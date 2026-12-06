@@ -20,6 +20,7 @@ Para gerar um build novo: Actions > iOS IPA > Run workflow, ou crie uma tag `mol
 - Quando o visor encaixa, o frame fica verde, o iPhone vibra e a foto sai depois de meio segundo (botão AUTO).
 - Toque no frame para travar a sugestão. Toque de novo para liberar.
 - Modos: Auto, Terços e Centro. Proporções: 4:3, 3:2, 1:1 e 9:16.
+- Atalhos de zoom sobre o visor (,5 / 1× / 2 / 3 / 5, conforme o iPhone): cada um usa uma lente física ou o 2x de resolução nativa do sensor de 48 MP, como no app Câmera.
 - Ajustes (engrenagem): sensibilidade do encaixe, vibração, grade, captura automática e salvar também o recorte.
 
 ## Desenvolvimento

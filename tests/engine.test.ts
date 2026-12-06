@@ -100,3 +100,14 @@ describe('computeGuide', () => {
     expect(computeGuide(frame, viewer, 0, 'media', true).message).toBe('Aproxime');
   });
 });
+
+describe('formatZoom', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { formatZoom } = require('../src/ui/ZoomBar') as typeof import('../src/ui/ZoomBar');
+  it('escreve os atalhos como o app Câmera', () => {
+    expect(formatZoom(0.5, false)).toBe(',5');
+    expect(formatZoom(1, true)).toBe('1×');
+    expect(formatZoom(2, false)).toBe('2');
+    expect(formatZoom(1.5, false)).toBe('1,5');
+  });
+});

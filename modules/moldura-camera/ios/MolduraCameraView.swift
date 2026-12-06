@@ -24,6 +24,11 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
 
   // Só no sessionQueue.
   private var configured = false
+  private var device: AVCaptureDevice?
+  /// Fator de zoom do dispositivo que corresponde ao "1x" do app Câmera (a lente grande-angular).
+  private var wideFactor: CGFloat = 1
+  /// Zoom pedido pelo JS antes da câmera ficar pronta.
+  private var pendingZoom: CGFloat?
 
   // Só na main thread.
   private var wantsRunning = true
@@ -116,10 +121,11 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
         self.configureIfNeeded()
         if self.configured && !self.session.isRunning {
           self.session.startRunning()
+          let zoomInfo = self.zoomInfo()
           DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.setPortrait(self.previewLayer.connection)
-            self.onReady([:])
+            self.onReady(zoomInfo)
           }
         }
       } else if self.session.isRunning {
@@ -136,7 +142,14 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       emitError("Sem permissão de câmera")
       return
     }
-    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+    // Câmera virtual com todas as lentes traseiras: o iOS troca a lente física conforme o zoom,
+    // como no app Câmera. Em aparelhos com uma lente só, cai na grande-angular.
+    let device =
+      AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back)
+      ?? AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
+      ?? AVCaptureDevice.default(.builtInDualCamera, for: .video, position: .back)
+      ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+    guard let device else {
       emitError("Câmera traseira indisponível")
       return
     }
@@ -171,9 +184,20 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     session.commitConfiguration()
 
     photoOutput.maxPhotoQualityPrioritization = .quality
+    // Maior resolução até 24 MP (o padrão do app Câmera). 48 MP deixaria a captura lenta e pesada.
     let dims = device.activeFormat.supportedMaxPhotoDimensions
-    if let largest = dims.max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) {
-      photoOutput.maxPhotoDimensions = largest
+    let capped = dims.filter { Int($0.width) * Int($0.height) <= 25_000_000 }
+    let pixels: (CMVideoDimensions) -> Int = { Int($0.width) * Int($0.height) }
+    if let best = capped.max(by: { pixels($0) < pixels($1) }) ?? dims.min(by: { pixels($0) < pixels($1) }) {
+      photoOutput.maxPhotoDimensions = best
+    }
+
+    self.device = device
+    let hasUltraWide = device.constituentDevices.contains { $0.deviceType == .builtInUltraWideCamera }
+    if hasUltraWide, let first = device.virtualDeviceSwitchOverVideoZoomFactors.first {
+      wideFactor = CGFloat(truncating: first)
+    } else {
+      wideFactor = 1
     }
 
     do {
@@ -184,12 +208,72 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       if device.isExposureModeSupported(.continuousAutoExposure) {
         device.exposureMode = .continuousAutoExposure
       }
+      // Abre em 1x, como o app Câmera.
+      device.videoZoomFactor = clampZoom(pendingZoom ?? wideFactor, device)
+      pendingZoom = nil
       device.unlockForConfiguration()
     } catch {
       // Segue com o foco padrão.
     }
 
     configured = true
+  }
+
+  // MARK: - Zoom
+
+  /// Atalhos de zoom do aparelho: uma parada por lente física e, nos sensores de 48 MP,
+  /// o 2x de resolução nativa. Nada de zoom digital comum.
+  private func zoomInfo() -> [String: Any] {
+    guard let device else { return ["zoomOptions": [] as [[String: Double]], "zoom": 1.0] }
+    var factors: [CGFloat] = [device.minAvailableVideoZoomFactor]
+    factors += device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
+
+    for s in device.activeFormat.secondaryNativeResolutionZoomFactors {
+      // O fator pode vir relativo à grande-angular ou à câmera virtual.
+      let v = s < wideFactor * 1.5 ? s * wideFactor : s
+      factors.append(v)
+    }
+
+    var unique: [CGFloat] = []
+    for f in factors.sorted() where f >= device.minAvailableVideoZoomFactor && f <= device.maxAvailableVideoZoomFactor {
+      if let last = unique.last, abs(f - last) / last < 0.05 { continue }
+      unique.append(f)
+    }
+
+    let multiplier = displayMultiplier(device)
+    let options: [[String: Double]] = unique.map {
+      ["factor": Double($0), "display": (Double($0) * multiplier * 10).rounded() / 10]
+    }
+    return ["zoomOptions": options, "zoom": Double(device.videoZoomFactor)]
+  }
+
+  private func displayMultiplier(_ device: AVCaptureDevice) -> Double {
+    if #available(iOS 18.0, *) {
+      return Double(device.displayVideoZoomFactorMultiplier)
+    }
+    return 1.0 / Double(wideFactor)
+  }
+
+  private func clampZoom(_ factor: CGFloat, _ device: AVCaptureDevice) -> CGFloat {
+    return max(device.minAvailableVideoZoomFactor, min(device.maxAvailableVideoZoomFactor, factor))
+  }
+
+  func setZoom(_ factor: Double?) {
+    guard let factor else { return }
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      guard self.configured, let device = self.device else {
+        self.pendingZoom = CGFloat(factor)
+        return
+      }
+      do {
+        try device.lockForConfiguration()
+        device.ramp(toVideoZoomFactor: self.clampZoom(CGFloat(factor), device), withRate: 8)
+        device.unlockForConfiguration()
+      } catch {
+        // Mantém o zoom atual.
+      }
+    }
   }
 
   private func setPortrait(_ connection: AVCaptureConnection?) {

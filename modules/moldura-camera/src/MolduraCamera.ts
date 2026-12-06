@@ -39,6 +39,11 @@ export type CaptureResult = {
   savedCrop: boolean;
 };
 
+/** Um atalho de zoom: fator do dispositivo e o valor que o app Câmera mostraria (0,5 / 1 / 2 / 3 / 5). */
+export type ZoomOption = { factor: number; display: number };
+
+export type ReadyEvent = { zoomOptions: ZoomOption[]; zoom: number };
+
 export type MolduraCameraHandle = {
   capturePhoto(options: CaptureOptions): Promise<CaptureResult>;
 };
@@ -47,8 +52,10 @@ export type MolduraCameraViewProps = ViewProps & {
   ref?: Ref<MolduraCameraHandle>;
   active?: boolean;
   analysisRate?: number;
+  /** Fator de zoom do dispositivo, um dos `ZoomOption.factor` recebidos no onReady. */
+  zoomFactor?: number;
   onScene?: (event: NativeSyntheticEvent<RawScene>) => void;
-  onReady?: (event: NativeSyntheticEvent<Record<string, never>>) => void;
+  onReady?: (event: NativeSyntheticEvent<ReadyEvent>) => void;
   onCameraError?: (event: NativeSyntheticEvent<{ message: string }>) => void;
 };
 
