@@ -23,6 +23,8 @@ const PT: Record<string, string> = {
   wine: 'vinho', beer: 'cerveja', cocktail: 'drinque', ice_cream: 'sorvete', meal: 'prato', sushi: 'sushi',
   table: 'mesa', chair: 'cadeira', sofa: 'sofá', bed: 'cama', furniture: 'móvel', lamp: 'luminária',
   kitchen: 'cozinha', room: 'ambiente', interior_room: 'ambiente', bathroom: 'banheiro', bedroom: 'quarto',
+  television: 'TV', tv: 'TV', monitor: 'monitor', display: 'tela', projector: 'projetor', fan: 'ventilador',
+  mirror: 'espelho', hookah: 'narguilé', shelf: 'estante', curtain: 'cortina', television_screen: 'TV',
   book: 'livro', document: 'documento', computer: 'computador', screen: 'tela', screenshot: 'tela',
   painting: 'pintura', art: 'arte', drawing: 'desenho', graffiti: 'grafite', sign: 'placa', text: 'texto',
   shoes: 'sapatos', clothing: 'roupa', dress: 'vestido', hat: 'chapéu', bag: 'bolsa', jewelry: 'joia',
