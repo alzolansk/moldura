@@ -8,7 +8,8 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
     "test": "jest",
-    "prebuild:check": "expo prebuild --platform ios --clean --no-install"
+    "prebuild:check": "expo prebuild --platform ios --clean --no-install",
+    "bench": "BENCH_TABLE=1 jest tests/bench.test.ts"
   },
   "dependencies": {
     "expo": "~58.1.1",

@@ -32,6 +32,8 @@ Para gerar um build novo: Actions > iOS IPA > Run workflow, ou crie uma tag `mol
 
 ## Desenvolvimento
 
+- `npm run bench` roda o motor em fotos reais (só os mapas, sem as fotos) e confere o resultado esperado. Veja [bench/COMO_USAR.md](bench/COMO_USAR.md).
+
 ```bash
 npm ci
 npm run typecheck
