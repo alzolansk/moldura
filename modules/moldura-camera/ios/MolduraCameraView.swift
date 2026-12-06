@@ -286,13 +286,24 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
   }
 
   private func setPortrait(_ connection: AVCaptureConnection?) {
+    setRotation(connection, 90)
+  }
+
+  /// 90 = em pé, 0 = deitado com o topo à esquerda, 180 = deitado com o topo à direita.
+  private func setRotation(_ connection: AVCaptureConnection?, _ angle: Double) {
     guard let connection else { return }
+    let a = [0.0, 90.0, 180.0, 270.0].min(by: { abs($0 - angle) < abs($1 - angle) }) ?? 90
     if #available(iOS 17.0, *) {
-      if connection.isVideoRotationAngleSupported(90) {
-        connection.videoRotationAngle = 90
+      if connection.isVideoRotationAngleSupported(CGFloat(a)) {
+        connection.videoRotationAngle = CGFloat(a)
       }
     } else if connection.isVideoOrientationSupported {
-      connection.videoOrientation = .portrait
+      switch a {
+      case 0: connection.videoOrientation = .landscapeRight
+      case 180: connection.videoOrientation = .landscapeLeft
+      case 270: connection.videoOrientation = .portraitUpsideDown
+      default: connection.videoOrientation = .portrait
+      }
     }
   }
 
@@ -428,7 +439,7 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
 
   // MARK: - Captura
 
-  func capture(crop: [Double]?, saveCrop: Bool, review: Bool, promise: Promise) {
+  func capture(crop: [Double]?, saveCrop: Bool, review: Bool, rotation: Double, promise: Promise) {
     sessionQueue.async { [weak self] in
       guard let self else {
         promise.reject("E_GONE", "A câmera foi fechada")
@@ -447,7 +458,7 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       }
       settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
       settings.photoQualityPrioritization = .balanced
-      self.setPortrait(self.photoOutput.connection(with: .video))
+      self.setRotation(self.photoOutput.connection(with: .video), rotation)
 
       let id = settings.uniqueID
       let delegate = PhotoCaptureDelegate { [weak self] data, error in

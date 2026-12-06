@@ -1,4 +1,5 @@
 import { type Rect, center, iou } from './geometry';
+import { type Orientation, screenToWorld } from './orientation';
 
 export const LEVEL_LIMIT_DEG = 2;
 const MOVE_THRESHOLD = 0.05;
@@ -15,7 +16,7 @@ export const TOLERANCE_IOU: Record<Tolerance, number> = {
 export type Guide = {
   fit: boolean;
   overlap: number;
-  /** Para onde apontar o celular, em frações do visor (positivo = direita / baixo). */
+  /** Para onde apontar o celular, em frações do visor na tela (positivo = direita / baixo). */
   dx: number;
   dy: number;
   /** Largura do frame sobre a do visor. */
@@ -30,7 +31,8 @@ export function computeGuide(
   viewer: Rect,
   tilt: number | null,
   tolerance: Tolerance,
-  confident: boolean
+  confident: boolean,
+  orientation: Orientation = 'portrait'
 ): Guide {
   const levelOk = tilt == null || Math.abs(tilt) < LEVEL_LIMIT_DEG;
   if (!frame) {
@@ -54,11 +56,13 @@ export function computeGuide(
   const overlap = iou(frame, viewer);
   const fit = overlap >= TOLERANCE_IOU[tolerance] && levelOk;
 
+  // As direções seguem o que a pessoa vê: com o celular deitado, o "cima" da tela é um dos lados.
+  const w = screenToWorld(dx, dy, orientation);
   const dirs: string[] = [];
-  if (dy < -MOVE_THRESHOLD) dirs.push('para cima');
-  if (dy > MOVE_THRESHOLD) dirs.push('para baixo');
-  if (dx > MOVE_THRESHOLD) dirs.push('para a direita');
-  if (dx < -MOVE_THRESHOLD) dirs.push('para a esquerda');
+  if (w.dy < -MOVE_THRESHOLD) dirs.push('para cima');
+  if (w.dy > MOVE_THRESHOLD) dirs.push('para baixo');
+  if (w.dx > MOVE_THRESHOLD) dirs.push('para a direita');
+  if (w.dx < -MOVE_THRESHOLD) dirs.push('para a esquerda');
 
   let message: string;
   let showArrow = false;

@@ -10,6 +10,8 @@ struct CaptureOptions: Record {
   @Field var saveCrop: Bool = false
   /// Guarda a foto num arquivo temporário para o editor, sem salvar na galeria.
   @Field var review: Bool = false
+  /// Giro da foto (videoRotationAngle): 90 em pé, 0 ou 180 deitado.
+  @Field var rotation: Double = 90
 }
 
 private let settingsKey = "moldura.settings.v1"
@@ -97,7 +99,10 @@ public class MolduraCameraModule: Module {
       }
 
       AsyncFunction("capturePhoto") { (view: MolduraCameraView, options: CaptureOptions, promise: Promise) in
-        view.capture(crop: options.crop, saveCrop: options.saveCrop, review: options.review, promise: promise)
+        view.capture(
+          crop: options.crop, saveCrop: options.saveCrop, review: options.review,
+          rotation: options.rotation, promise: promise
+        )
       }
     }
   }

@@ -62,7 +62,7 @@ export function ReviewScreen({ path, preview, insets, onSave, onDelete }: Props)
   return (
     <View style={[styles.root, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
       <View style={[styles.photoBox, { width: imgW, height: imgH }]}>
-        <Image source={{ uri: shown }} style={styles.photo} resizeMode="cover" />
+        <Image source={{ uri: shown }} style={styles.photo} resizeMode="contain" />
         {!large[look] && (
           <View style={styles.loading}>
             <ActivityIndicator color={colors.text} />

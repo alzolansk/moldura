@@ -59,7 +59,7 @@ export function SettingsSheet({ visible, onClose }: Props) {
             onChange={(saveCrop) => s.set({ saveCrop })}
           />
           <Text style={styles.footer}>
-            Moldura v0.2. Tudo roda no iPhone: nenhuma foto sai do aparelho. Toque em ✦ para ler a cena e siga o alvo amarelo.
+            Moldura v0.3. Tudo roda no iPhone: nenhuma foto sai do aparelho. Toque em ✦ para ler a cena e siga o alvo amarelo.
           </Text>
         </ScrollView>
       </View>

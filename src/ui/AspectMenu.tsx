@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
-import { ASPECT_KEYS, ASPECT_RATIO, type AspectKey } from '../engine';
+import { ASPECT_KEYS, ASPECT_RATIO, type AspectKey, type Orientation, UI_ROTATION, aspectLabel, isLandscape } from '../engine';
+import { Rotating } from './Rotating';
 import { colors, shadow } from './theme';
 
 type Props = {
@@ -9,6 +10,7 @@ type Props = {
   grid: boolean;
   onAspect: (a: AspectKey) => void;
   onGrid: (v: boolean) => void;
+  orientation?: Orientation;
 };
 
 function RatioIcon({ ratio, color, size = 12 }: { ratio: number; color: string; size?: number }) {
@@ -18,13 +20,19 @@ function RatioIcon({ ratio, color, size = 12 }: { ratio: number; color: string; 
 }
 
 /** Botão da proporção no canto do visor, com o menu que abre por cima. */
-export function AspectMenu({ aspect, grid, onAspect, onGrid }: Props) {
+export function AspectMenu({ aspect, grid, onAspect, onGrid, orientation = 'portrait' }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <View>
       <Pressable onPress={() => setOpen((v) => !v)} hitSlop={10} style={styles.button}>
-        <RatioIcon ratio={ASPECT_RATIO[aspect]} color={colors.text} size={13} />
-        <Text style={styles.buttonText}>{aspect}</Text>
+        <Rotating deg={UI_ROTATION[orientation]} style={styles.buttonInner}>
+          <RatioIcon
+            ratio={isLandscape(orientation) ? 1 / ASPECT_RATIO[aspect] : ASPECT_RATIO[aspect]}
+            color={colors.text}
+            size={13}
+          />
+          <Text style={styles.buttonText}>{aspectLabel(aspect, orientation)}</Text>
+        </Rotating>
       </Pressable>
       {open && (
         <View style={styles.panel}>
@@ -64,7 +72,8 @@ export function AspectMenu({ aspect, grid, onAspect, onGrid }: Props) {
 }
 
 const styles = StyleSheet.create({
-  button: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 2 },
+  button: { paddingVertical: 4, paddingHorizontal: 2 },
+  buttonInner: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   buttonText: { color: colors.text, fontSize: 13, fontWeight: '600', ...shadow },
   panel: {
     position: 'absolute',

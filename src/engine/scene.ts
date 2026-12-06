@@ -1,4 +1,5 @@
 import type { RawScene } from '../../modules/moldura-camera';
+import { type Orientation, relativeTilt } from './orientation';
 import { PHOTO_H, type Point, type Rect, area, clamp, union } from './geometry';
 
 export type Scene = {
@@ -37,14 +38,15 @@ const EMPTY = (t: number, tilt: number | null): Scene => ({
   t,
 });
 
-export function readTilt(raw: Pick<RawScene, 'roll' | 'gz'>): number | null {
+/** Inclinação em relação à posição em que o celular está (em pé ou deitado). */
+export function readTilt(raw: Pick<RawScene, 'roll' | 'gz'>, orientation: Orientation = 'portrait'): number | null {
   if (raw.roll == null || Number.isNaN(raw.roll)) return null;
   if (raw.gz != null && Math.abs(raw.gz) > 0.85) return null;
-  return raw.roll;
+  return relativeTilt(raw.roll, orientation);
 }
 
-export function analyzeScene(raw: RawScene): Scene {
-  const tilt = readTilt(raw);
+export function analyzeScene(raw: RawScene, orientation: Orientation = 'portrait'): Scene {
+  const tilt = readTilt(raw, orientation);
   const S = raw.heatSize;
   if (!S || !raw.heat || raw.heat.length !== S * S) return EMPTY(raw.t, tilt);
 

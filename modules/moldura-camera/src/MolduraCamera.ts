@@ -36,6 +36,8 @@ export type CaptureOptions = {
   saveCrop?: boolean;
   /** Guarda num arquivo temporário para o editor, em vez de salvar na galeria. */
   review?: boolean;
+  /** Giro da foto salva (videoRotationAngle): 90 em pé, 0 ou 180 deitado. */
+  rotation?: number;
 };
 
 export type CaptureResult = {

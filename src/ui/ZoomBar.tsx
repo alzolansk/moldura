@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { ZoomOption } from '../../modules/moldura-camera';
+import { Rotating } from './Rotating';
 import { colors } from './theme';
 
 type Props = {
@@ -10,6 +11,8 @@ type Props = {
   /** Fator do dispositivo vezes isto dá o valor mostrado. */
   multiplier: number;
   onChange: (factor: number) => void;
+  /** Giro dos números com o celular deitado. */
+  deg?: number;
 };
 
 /** ",5×" / "1×" / "1,6×", como no app Câmera em português. */
@@ -30,7 +33,7 @@ function nearestIndex(options: ZoomOption[], zoom: number): number {
 }
 
 /** Atalhos de zoom. Quando o zoom automático para entre lentes, o atalho mais próximo mostra o valor real. */
-export function ZoomBar({ options, zoom, multiplier, onChange }: Props) {
+export function ZoomBar({ options, zoom, multiplier, onChange, deg = 0 }: Props) {
   if (options.length < 2) return null;
   const sel = nearestIndex(options, zoom);
   const exact = Math.abs(options[sel].factor - zoom) / options[sel].factor < 0.03;
@@ -46,7 +49,9 @@ export function ZoomBar({ options, zoom, multiplier, onChange }: Props) {
             hitSlop={4}
             style={[styles.button, active && styles.buttonActive]}
           >
-            <Text style={[styles.label, active && styles.labelActive]}>{formatZoom(display)}</Text>
+            <Rotating deg={deg}>
+              <Text style={[styles.label, active && styles.labelActive]}>{formatZoom(display)}</Text>
+            </Rotating>
           </Pressable>
         );
       })}

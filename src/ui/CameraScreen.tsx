@@ -20,14 +20,20 @@ import {
   type ReadyEvent,
 } from '../../modules/moldura-camera';
 import {
+  CAPTURE_ROTATION,
   FrameTracker,
   type FlowOutput,
+  type Orientation,
   PHOTO_H,
   type Rect,
   ShotFlow,
   analyzeScene,
   computeGuide,
+  isLandscape,
+  nextOrientation,
+  orientCrop,
   toPhotoCrop,
+  UI_ROTATION,
   viewerRect,
 } from '../engine';
 import { useSettings } from '../store';
@@ -35,6 +41,7 @@ import { AspectMenu } from './AspectMenu';
 import { CenterMarks } from './CenterMarks';
 import { FrameOverlay } from './FrameOverlay';
 import { ReviewScreen } from './ReviewScreen';
+import { Rotating } from './Rotating';
 import { SettingsSheet } from './SettingsSheet';
 import { ViewerOverlay } from './ViewerOverlay';
 import { ZoomBar } from './ZoomBar';
@@ -51,7 +58,7 @@ type Ui = {
 
 type ZoomInfo = ReadyEvent & { multiplier: number };
 
-type Review = { path: string; preview: string; crop: Rect | null };
+type Review = { path: string; preview: string; crop: Rect | null; orientation: Orientation };
 
 const IDLE: FlowOutput = {
   phase: 'idle',
@@ -83,6 +90,8 @@ export function CameraScreen() {
   const [zoom, setZoom] = useState<number | undefined>(undefined);
   const [developing, setDeveloping] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
+  const [orientation, setOrientation] = useState<Orientation>('portrait');
+  const orientationRef = useRef<Orientation>('portrait');
   const flash = useRef(new Animated.Value(0)).current;
 
   const zoomRef = useRef<number | undefined>(undefined);
@@ -127,14 +136,18 @@ export function CameraScreen() {
     capturing.current = true;
     flow.capturing(lastT.current);
     const crop = lastFrame.current;
+    const shotOrientation = orientationRef.current;
     setDeveloping(true);
     Animated.sequence([
       Animated.timing(flash, { toValue: 1, duration: 60, useNativeDriver: true }),
       Animated.timing(flash, { toValue: 0, duration: 220, useNativeDriver: true }),
     ]).start();
     try {
-      const result = await cameraRef.current.capturePhoto({ review: true });
-      if (result.path) setReview({ path: result.path, preview: result.uri, crop });
+      const result = await cameraRef.current.capturePhoto({
+        review: true,
+        rotation: CAPTURE_ROTATION[shotOrientation],
+      });
+      if (result.path) setReview({ path: result.path, preview: result.uri, crop, orientation: shotOrientation });
     } catch (e) {
       showToast(`Não fotografou: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -149,9 +162,14 @@ export function CameraScreen() {
     (raw: RawScene) => {
       lastT.current = raw.t;
       const s = settingsRef.current;
-      const scene = analyzeScene(raw);
+      const o = nextOrientation(orientationRef.current, raw.roll, raw.gz);
+      if (o !== orientationRef.current) {
+        orientationRef.current = o;
+        setOrientation(o);
+      }
+      const scene = analyzeScene(raw, o);
       const out = tracker.update(scene, s.mode, s.aspect);
-      const guide = computeGuide(out.frame, out.viewer, scene.tilt, s.tolerance, out.confident);
+      const guide = computeGuide(out.frame, out.viewer, scene.tilt, s.tolerance, out.confident, o);
       const zi = zoomInfoRef.current;
       const z = zoomRef.current;
       // Zoom automático até a lente mais longa (ou 3x digital em aparelhos de uma lente só).
@@ -200,7 +218,9 @@ export function CameraScreen() {
       const s = settingsRef.current;
       try {
         const crop = review.crop ?? viewerRect(s.aspect);
-        const res = await MolduraCamera.saveEdited(review.path, look, toPhotoCrop(crop), s.saveCrop);
+        // O recorte vem da tela (sempre em pé); a foto pode ter saído deitada.
+        const photoCrop = orientCrop(toPhotoCrop(crop), review.orientation);
+        const res = await MolduraCamera.saveEdited(review.path, look, photoCrop, s.saveCrop);
         if (res.uri) setThumb(res.uri);
         setReview(null);
         showToast(res.savedCrop ? 'Foto e recorte salvos' : 'Foto salva na galeria');
@@ -219,6 +239,8 @@ export function CameraScreen() {
   const phase = ui.flow.phase;
   const scanIcon = phase === 'idle' ? (flow.hasShot ? '↻' : '✦') : '✕';
   const toneColor = ui.flow.tone === 'green' ? colors.green : ui.flow.tone === 'yellow' ? colors.yellow : colors.muted;
+  const deg = UI_ROTATION[orientation];
+  const landscape = isLandscape(orientation);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -242,14 +264,44 @@ export function CameraScreen() {
           onCameraError={(e) => setCameraError(e.nativeEvent.message)}
         />
         <ViewerOverlay viewer={ui.viewer} unit={unit} grid={settings.grid} />
-        <FrameOverlay frame={ui.frame} label={ui.flow.label} unit={unit} />
-        <CenterMarks
-          phase={phase}
-          countdown={ui.flow.countdown}
-          tilt={ui.tilt}
+        <FrameOverlay
+          frame={ui.frame}
           label={ui.flow.label}
-          developing={developing}
+          unit={unit}
+          orientation={orientation}
+          bounds={{ w: camW, h: camH }}
         />
+        <Rotating deg={deg} pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <CenterMarks
+            phase={phase}
+            countdown={ui.flow.countdown}
+            tilt={ui.tilt}
+            label={ui.flow.label}
+            developing={developing}
+          />
+        </Rotating>
+        {landscape && (
+          // Deitado, a mensagem corre pela borda do visor que fica embaixo para quem segura.
+          <View
+            pointerEvents="none"
+            style={[
+              styles.sideStatus,
+              {
+                width: camH - 40,
+                left: (camW - (camH - 40)) / 2,
+                top: camH / 2 - 15,
+                transform: [
+                  { translateX: (orientation === 'landscapeLeft' ? -1 : 1) * (camW / 2 - 26) },
+                  { rotate: `${deg}deg` },
+                ],
+              },
+            ]}
+          >
+            <Text numberOfLines={1} style={[styles.sideStatusText, { color: toneColor }]}>
+              {ui.flow.message}
+            </Text>
+          </View>
+        )}
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, { opacity: flash }]} />
         {cameraError && (
           <View style={styles.errorBox}>
@@ -259,20 +311,23 @@ export function CameraScreen() {
 
         <View style={styles.topBar} pointerEvents="box-none">
           <AspectMenu
+            orientation={orientation}
             aspect={settings.aspect}
             grid={settings.grid}
             onAspect={(aspect) => settings.set({ aspect })}
             onGrid={(grid) => settings.set({ grid })}
           />
           <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} style={styles.gear}>
-            <Text style={styles.gearText}>⚙︎</Text>
+            <Rotating deg={deg}>
+              <Text style={styles.gearText}>⚙︎</Text>
+            </Rotating>
           </Pressable>
         </View>
       </View>
 
       <View style={styles.bottom}>
         <Text numberOfLines={1} style={[styles.status, { color: toneColor }]}>
-          {ui.flow.message}
+          {landscape ? ' ' : ui.flow.message}
         </Text>
 
         <View style={styles.zoomRow}>
@@ -281,6 +336,7 @@ export function CameraScreen() {
               options={zoomInfo.zoomOptions}
               zoom={zoom ?? 1}
               multiplier={zoomInfo.multiplier}
+              deg={deg}
               onChange={(f) => {
                 setZoom(f);
                 if (settings.haptics) MolduraCamera.haptic('light');
@@ -296,7 +352,11 @@ export function CameraScreen() {
               void Linking.openURL('photos-redirect://').catch(() => showToast('Não abriu a galeria'));
             }}
           >
-            {thumb ? <Image source={{ uri: thumb }} style={styles.thumbImage} /> : null}
+            {thumb ? (
+              <Rotating deg={deg} style={styles.thumbImage}>
+                <Image source={{ uri: thumb }} style={styles.thumbImage} />
+              </Rotating>
+            ) : null}
           </Pressable>
 
           <Pressable
@@ -311,7 +371,9 @@ export function CameraScreen() {
           </Pressable>
 
           <Pressable onPress={onScanButton} hitSlop={8} style={styles.scan}>
-            <Text style={[styles.scanText, scanIcon === '✕' && styles.scanCancel]}>{scanIcon}</Text>
+            <Rotating deg={deg}>
+              <Text style={[styles.scanText, scanIcon === '✕' && styles.scanCancel]}>{scanIcon}</Text>
+            </Rotating>
           </Pressable>
         </View>
       </View>
@@ -361,6 +423,16 @@ const styles = StyleSheet.create({
     minHeight: BOTTOM_MIN,
   },
   status: { fontSize: 13, fontWeight: '600', paddingHorizontal: 24 },
+  sideStatus: { position: 'absolute', height: 30, alignItems: 'center', justifyContent: 'center' },
+  sideStatusText: {
+    fontSize: 13,
+    fontWeight: '600',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
   zoomRow: { height: 40, justifyContent: 'center' },
   controls: {
     alignSelf: 'stretch',
