@@ -1,0 +1,99 @@
+name: iOS IPA (sem assinatura)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['moldura-v*']
+    branches: ['main', 'claude/**']
+    paths-ignore: ['**.md']
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  checks:
+    name: Typecheck e testes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  ipa:
+    name: Build do Moldura.ipa
+    needs: checks
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Escolher o Xcode mais novo
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcodebuild -version
+
+      - run: npm ci
+
+      - name: Gerar o projeto iOS
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: pod install
+        working-directory: ios
+        run: pod install
+
+      - name: xcodebuild Release sem assinatura
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/Moldura.xcworkspace \
+            -scheme Moldura \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: .*MolduraCamera|BUILD (SUCCEEDED|FAILED)|\*\* " || true
+          test -d ios/build/Build/Products/Release-iphoneos/Moldura.app
+
+      - name: Empacotar Moldura.ipa
+        run: |
+          mkdir -p dist/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Moldura.app dist/Payload/
+          cd dist && zip -qry Moldura.ipa Payload && ls -lh Moldura.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Moldura-ipa
+          path: dist/Moldura.ipa
+          if-no-files-found: error
+
+      - name: Log do xcodebuild em caso de erro
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Publicar release da tag
+        if: startsWith(github.ref, 'refs/tags/moldura-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Moldura.ipa

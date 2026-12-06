@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Moldura",
+    "slug": "moldura",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    },
+    "ios": {
+      "bundleIdentifier": "com.moldura.app.ios",
+      "supportsTablet": false,
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSCameraUsageDescription": "O Moldura usa a câmera para ler a cena e sugerir o enquadramento. Nada sai do iPhone.",
+        "NSPhotoLibraryAddUsageDescription": "O Moldura salva as fotos que você tira direto na galeria.",
+        "NSMotionUsageDescription": "O Moldura usa o sensor de movimento para mostrar o nível do horizonte.",
+        "UIStatusBarHidden": true,
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "requireFullScreen": true
+    }
+  }
+}

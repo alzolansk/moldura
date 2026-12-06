@@ -1,0 +1,437 @@
+import AVFoundation
+import CoreMotion
+@preconcurrency import ExpoModulesCore
+import Photos
+import UIKit
+import Vision
+
+/// Visor da câmera traseira. Lê a cena com o Vision em baixa frequência e manda o resultado
+/// para o JavaScript pelo evento `onScene`. O motor de enquadramento fica todo em TypeScript.
+final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDelegate {
+  let onScene = EventDispatcher()
+  let onReady = EventDispatcher()
+  let onCameraError = EventDispatcher()
+
+  private static let heatSize = 34
+
+  private let session = AVCaptureSession()
+  private let sessionQueue = DispatchQueue(label: "moldura.camera.session")
+  private let analysisQueue = DispatchQueue(label: "moldura.camera.analysis", qos: .userInitiated)
+  private let videoOutput = AVCaptureVideoDataOutput()
+  private let photoOutput = AVCapturePhotoOutput()
+  private let previewLayer = AVCaptureVideoPreviewLayer()
+  private let motion = CMMotionManager()
+
+  // Só no sessionQueue.
+  private var configured = false
+
+  // Só na main thread.
+  private var wantsRunning = true
+  private var inWindow = false
+  private var inForeground = true
+
+  // Só no analysisQueue.
+  private var minInterval: CFTimeInterval = 1.0 / 8.0
+  private var lastAnalysis: CFTimeInterval = 0
+
+  private var captureDelegates: [Int64: PhotoCaptureDelegate] = [:]
+  private let delegatesLock = NSLock()
+
+  required init(appContext: AppContext? = nil) {
+    super.init(appContext: appContext)
+    backgroundColor = .black
+    clipsToBounds = true
+    previewLayer.session = session
+    previewLayer.videoGravity = .resizeAspectFill
+    layer.addSublayer(previewLayer)
+    motion.deviceMotionUpdateInterval = 1.0 / 30.0
+
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(appDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(appWillEnterForeground),
+      name: UIApplication.willEnterForegroundNotification, object: nil)
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+    motion.stopDeviceMotionUpdates()
+    let session = self.session
+    sessionQueue.async {
+      if session.isRunning { session.stopRunning() }
+    }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    previewLayer.frame = bounds
+    CATransaction.commit()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    inWindow = window != nil
+    updateRunning()
+  }
+
+  // MARK: - Controle vindo do JS
+
+  func setActive(_ active: Bool) {
+    wantsRunning = active
+    updateRunning()
+  }
+
+  func setAnalysisRate(_ hz: Double) {
+    let clamped = max(1.0, min(30.0, hz))
+    analysisQueue.async { [weak self] in
+      self?.minInterval = 1.0 / clamped
+    }
+  }
+
+  @objc private func appDidEnterBackground() {
+    inForeground = false
+    updateRunning()
+  }
+
+  @objc private func appWillEnterForeground() {
+    inForeground = true
+    updateRunning()
+  }
+
+  private func updateRunning() {
+    let shouldRun = wantsRunning && inWindow && inForeground
+    if shouldRun {
+      if motion.isDeviceMotionAvailable && !motion.isDeviceMotionActive {
+        motion.startDeviceMotionUpdates()
+      }
+    } else {
+      motion.stopDeviceMotionUpdates()
+    }
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      if shouldRun {
+        self.configureIfNeeded()
+        if self.configured && !self.session.isRunning {
+          self.session.startRunning()
+          DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.setPortrait(self.previewLayer.connection)
+            self.onReady([:])
+          }
+        }
+      } else if self.session.isRunning {
+        self.session.stopRunning()
+      }
+    }
+  }
+
+  // MARK: - Sessão
+
+  private func configureIfNeeded() {
+    if configured { return }
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+      emitError("Sem permissão de câmera")
+      return
+    }
+    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+      emitError("Câmera traseira indisponível")
+      return
+    }
+    let input: AVCaptureDeviceInput
+    do {
+      input = try AVCaptureDeviceInput(device: device)
+    } catch {
+      emitError("Não foi possível abrir a câmera: \(error.localizedDescription)")
+      return
+    }
+
+    session.beginConfiguration()
+    session.sessionPreset = .photo
+    guard session.canAddInput(input) else {
+      session.commitConfiguration()
+      emitError("Não foi possível usar a câmera traseira")
+      return
+    }
+    session.addInput(input)
+
+    if session.canAddOutput(photoOutput) {
+      session.addOutput(photoOutput)
+    }
+
+    videoOutput.alwaysDiscardsLateVideoFrames = true
+    videoOutput.setSampleBufferDelegate(self, queue: analysisQueue)
+    if session.canAddOutput(videoOutput) {
+      session.addOutput(videoOutput)
+    }
+    setPortrait(videoOutput.connection(with: .video))
+    setPortrait(photoOutput.connection(with: .video))
+    session.commitConfiguration()
+
+    photoOutput.maxPhotoQualityPrioritization = .quality
+    let dims = device.activeFormat.supportedMaxPhotoDimensions
+    if let largest = dims.max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) {
+      photoOutput.maxPhotoDimensions = largest
+    }
+
+    do {
+      try device.lockForConfiguration()
+      if device.isFocusModeSupported(.continuousAutoFocus) {
+        device.focusMode = .continuousAutoFocus
+      }
+      if device.isExposureModeSupported(.continuousAutoExposure) {
+        device.exposureMode = .continuousAutoExposure
+      }
+      device.unlockForConfiguration()
+    } catch {
+      // Segue com o foco padrão.
+    }
+
+    configured = true
+  }
+
+  private func setPortrait(_ connection: AVCaptureConnection?) {
+    guard let connection else { return }
+    if #available(iOS 17.0, *) {
+      if connection.isVideoRotationAngleSupported(90) {
+        connection.videoRotationAngle = 90
+      }
+    } else if connection.isVideoOrientationSupported {
+      connection.videoOrientation = .portrait
+    }
+  }
+
+  private func emitError(_ message: String) {
+    DispatchQueue.main.async { [weak self] in
+      self?.onCameraError(["message": message])
+    }
+  }
+
+  // MARK: - Análise da cena
+
+  func captureOutput(
+    _ output: AVCaptureOutput,
+    didOutput sampleBuffer: CMSampleBuffer,
+    from connection: AVCaptureConnection
+  ) {
+    let now = CACurrentMediaTime()
+    guard now - lastAnalysis >= minInterval else { return }
+    lastAnalysis = now
+    guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+    let width = CVPixelBufferGetWidth(pixelBuffer)
+    let height = CVPixelBufferGetHeight(pixelBuffer)
+
+    let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
+    let horizon = VNDetectHorizonRequest()
+    let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+    do {
+      try handler.perform([saliency, horizon])
+    } catch {
+      return
+    }
+
+    var heat: [Double] = []
+    var boxes: [[Double]] = []
+    if let observation = saliency.results?.first {
+      heat = Self.downsample(observation.pixelBuffer, to: Self.heatSize)
+      for object in observation.salientObjects ?? [] {
+        let b = object.boundingBox
+        // Vision usa origem embaixo à esquerda. O JS usa em cima à esquerda.
+        boxes.append([Double(b.minX), Double(1 - b.maxY), Double(b.width), Double(b.height)])
+      }
+    }
+
+    var payload: [String: Any] = [
+      "heat": heat,
+      "heatSize": Self.heatSize,
+      "boxes": boxes,
+      "width": width,
+      "height": height,
+      "t": now * 1000
+    ]
+    if let h = horizon.results?.first {
+      payload["horizon"] = Double(h.angle) * 180.0 / Double.pi
+    }
+    if let g = motion.deviceMotion?.gravity {
+      payload["roll"] = atan2(g.x, -g.y) * 180.0 / Double.pi
+      payload["gz"] = g.z
+    }
+
+    DispatchQueue.main.async { [weak self] in
+      self?.onScene(payload)
+    }
+  }
+
+  private static func downsample(_ buffer: CVPixelBuffer, to size: Int) -> [Double] {
+    guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_OneComponent32Float else {
+      return []
+    }
+    CVPixelBufferLockBaseAddress(buffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(buffer) else { return [] }
+
+    let w = CVPixelBufferGetWidth(buffer)
+    let h = CVPixelBufferGetHeight(buffer)
+    let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+    var sums = [Double](repeating: 0, count: size * size)
+    var counts = [Int](repeating: 0, count: size * size)
+
+    for y in 0..<h {
+      let row = base.advanced(by: y * rowBytes).assumingMemoryBound(to: Float32.self)
+      let oy = min(size - 1, y * size / h)
+      for x in 0..<w {
+        let ox = min(size - 1, x * size / w)
+        sums[oy * size + ox] += Double(row[x])
+        counts[oy * size + ox] += 1
+      }
+    }
+    for i in 0..<sums.count where counts[i] > 0 {
+      sums[i] /= Double(counts[i])
+    }
+    return sums
+  }
+
+  // MARK: - Captura
+
+  func capture(crop: [Double]?, saveCrop: Bool, promise: Promise) {
+    sessionQueue.async { [weak self] in
+      guard let self else {
+        promise.reject("E_GONE", "A câmera foi fechada")
+        return
+      }
+      guard self.configured, self.session.isRunning else {
+        promise.reject("E_NOT_RUNNING", "A câmera não está pronta")
+        return
+      }
+
+      let settings: AVCapturePhotoSettings
+      if self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+        settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+      } else {
+        settings = AVCapturePhotoSettings()
+      }
+      settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+      settings.photoQualityPrioritization = .balanced
+      self.setPortrait(self.photoOutput.connection(with: .video))
+
+      let id = settings.uniqueID
+      let delegate = PhotoCaptureDelegate { [weak self] data, error in
+        self?.removeDelegate(id)
+        guard let data else {
+          promise.reject("E_CAPTURE", error?.localizedDescription ?? "Falha na captura")
+          return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+          Self.save(data: data, crop: crop, saveCrop: saveCrop, promise: promise)
+        }
+      }
+      self.storeDelegate(id, delegate)
+      self.photoOutput.capturePhoto(with: settings, delegate: delegate)
+    }
+  }
+
+  private func storeDelegate(_ id: Int64, _ delegate: PhotoCaptureDelegate) {
+    delegatesLock.lock()
+    captureDelegates[id] = delegate
+    delegatesLock.unlock()
+  }
+
+  private func removeDelegate(_ id: Int64) {
+    delegatesLock.lock()
+    captureDelegates[id] = nil
+    delegatesLock.unlock()
+  }
+
+  private static func save(data: Data, crop: [Double]?, saveCrop: Bool, promise: Promise) {
+    let image = UIImage(data: data)
+    var cropData: Data?
+    if saveCrop, let crop, crop.count == 4, let image {
+      cropData = cropped(image, crop)
+    }
+    let thumbURI = image.flatMap { writeThumbnail($0) }
+    let pixelWidth = Double((image?.size.width ?? 0) * (image?.scale ?? 1))
+    let pixelHeight = Double((image?.size.height ?? 0) * (image?.scale ?? 1))
+
+    PHPhotoLibrary.shared().performChanges({
+      let request = PHAssetCreationRequest.forAsset()
+      request.addResource(with: .photo, data: data, options: nil)
+      if let cropData {
+        let cropRequest = PHAssetCreationRequest.forAsset()
+        cropRequest.addResource(with: .photo, data: cropData, options: nil)
+      }
+    }) { ok, error in
+      if ok {
+        promise.resolve([
+          "uri": thumbURI ?? "",
+          "width": pixelWidth,
+          "height": pixelHeight,
+          "savedCrop": cropData != nil
+        ])
+      } else {
+        promise.reject("E_SAVE", error?.localizedDescription ?? "Não foi possível salvar na galeria")
+      }
+    }
+  }
+
+  private static func cropped(_ image: UIImage, _ crop: [Double]) -> Data? {
+    let size = image.size
+    let x = max(0, min(1, crop[0]))
+    let y = max(0, min(1, crop[1]))
+    let w = max(0.01, min(1 - x, crop[2]))
+    let h = max(0.01, min(1 - y, crop[3]))
+    let rect = CGRect(
+      x: x * size.width, y: y * size.height,
+      width: w * size.width, height: h * size.height
+    ).integral
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = image.scale
+    let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
+    let output = renderer.image { _ in
+      image.draw(at: CGPoint(x: -rect.minX, y: -rect.minY))
+    }
+    return output.jpegData(compressionQuality: 0.95)
+  }
+
+  private static func writeThumbnail(_ image: UIImage) -> String? {
+    let targetWidth: CGFloat = 240
+    let ratio = image.size.height / max(1, image.size.width)
+    let size = CGSize(width: targetWidth, height: targetWidth * ratio)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let thumb = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      image.draw(in: CGRect(origin: .zero, size: size))
+    }
+    guard let jpeg = thumb.jpegData(compressionQuality: 0.8) else { return nil }
+    let name = "moldura-ultima-\(Int(Date().timeIntervalSince1970 * 1000)).jpg"
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    do {
+      try jpeg.write(to: url)
+      return url.absoluteString
+    } catch {
+      return nil
+    }
+  }
+}
+
+final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
+  private let completion: (Data?, Error?) -> Void
+
+  init(completion: @escaping (Data?, Error?) -> Void) {
+    self.completion = completion
+  }
+
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishProcessingPhoto photo: AVCapturePhoto,
+    error: Error?
+  ) {
+    if let error {
+      completion(nil, error)
+    } else {
+      completion(photo.fileDataRepresentation(), nil)
+    }
+  }
+}
