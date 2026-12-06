@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { MolduraCamera, type Permissions } from './modules/moldura-camera';
@@ -23,15 +24,19 @@ export default function App() {
   }, []);
 
   return (
-    <SafeAreaProvider>
-      <StatusBar hidden style="light" />
-      {permissions == null ? (
-        <View style={{ flex: 1, backgroundColor: '#000' }} />
-      ) : permissions.camera === 'granted' ? (
-        <CameraScreen />
-      ) : (
-        <PermissionScreen permissions={permissions} onChange={setPermissions} />
-      )}
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider>
+        <StatusBar hidden style="light" />
+        {permissions == null ? (
+          <View style={{ flex: 1, backgroundColor: '#000' }} />
+        ) : permissions.camera === 'granted' ? (
+          <CameraScreen />
+        ) : (
+          <PermissionScreen permissions={permissions} onChange={setPermissions} />
+        )}
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({ root: { flex: 1, backgroundColor: '#000' } });

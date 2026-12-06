@@ -84,7 +84,7 @@ public class MolduraCameraModule: Module {
     }
 
     View(MolduraCameraView.self) {
-      Events("onScene", "onReady", "onCameraError")
+      Events("onScene", "onReady", "onCameraError", "onFocusReset")
 
       Prop("active") { (view: MolduraCameraView, active: Bool?) in
         view.setActive(active ?? true)
@@ -96,6 +96,22 @@ public class MolduraCameraModule: Module {
 
       Prop("zoomFactor") { (view: MolduraCameraView, factor: Double?) in
         view.setZoom(factor)
+      }
+
+      Prop("exposureBias") { (view: MolduraCameraView, ev: Double?) in
+        view.setExposureBias(ev)
+      }
+
+      Prop("flashMode") { (view: MolduraCameraView, mode: String?) in
+        view.setFlashMode(mode)
+      }
+
+      Prop("shutterSound") { (view: MolduraCameraView, on: Bool?) in
+        view.setShutterSound(on)
+      }
+
+      AsyncFunction("focusAt") { (view: MolduraCameraView, x: Double, y: Double, lock: Bool) in
+        view.focus(x: x, y: y, lock: lock)
       }
 
       AsyncFunction("capturePhoto") { (view: MolduraCameraView, options: CaptureOptions, promise: Promise) in

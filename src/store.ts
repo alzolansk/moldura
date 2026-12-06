@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { MolduraCamera } from '../modules/moldura-camera';
+import { type FlashMode, MolduraCamera } from '../modules/moldura-camera';
 import { ASPECT_KEYS, type AspectKey, type CompositionMode, type Tolerance } from './engine';
 
 export type Settings = {
@@ -11,6 +11,11 @@ export type Settings = {
   haptics: boolean;
   tolerance: Tolerance;
   saveCrop: boolean;
+  /** Linha de nível no visor. */
+  level: boolean;
+  /** Som do obturador (desligar só funciona onde o iOS permite). */
+  shutterSound: boolean;
+  flash: FlashMode;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -21,6 +26,9 @@ export const DEFAULT_SETTINGS: Settings = {
   haptics: true,
   tolerance: 'media',
   saveCrop: false,
+  level: true,
+  shutterSound: true,
+  flash: 'off',
 };
 
 function load(): Settings {

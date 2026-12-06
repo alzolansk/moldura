@@ -1,14 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
 
-import {
-  FrameTracker,
-  PHOTO_H,
-  analyzeScene,
-  computeGuide,
-  iou,
-  viewerRect,
-} from '../src/engine';
+import { FrameTracker, PHOTO_H, analyzeScene, computeGuide, iou, viewerRect } from '../src/engine';
 import { blobScene, flatScene } from './helpers';
+import { formatExposure } from '../src/ui/viewer/ExposureReadout';
+import * as z from '../src/ui/viewer/zoomFormat';
 
 describe('analyzeScene', () => {
   it('acha o assunto no centro de massa do calor', () => {
@@ -102,11 +97,33 @@ describe('computeGuide', () => {
 });
 
 describe('formatZoom', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { formatZoom } = require('../src/ui/ZoomBar') as typeof import('../src/ui/ZoomBar');
   it('escreve os atalhos como o app Câmera', () => {
-    expect(formatZoom(0.5)).toBe(',5×');
-    expect(formatZoom(1)).toBe('1×');
-    expect(formatZoom(1.6)).toBe('1,6×');
+    expect(z.formatZoom(0.5)).toBe(',5×');
+    expect(z.formatZoom(1)).toBe('1×');
+    expect(z.formatZoom(1.6)).toBe('1,6×');
+    expect(z.formatZoomNumber(0.5)).toBe(',5');
+    expect(z.formatZoomNumber(2)).toBe('2');
+  });
+
+  it('a pílula ativa é a maior lente que não passa do zoom', () => {
+    const options = [
+      { factor: 1, display: 0.5 },
+      { factor: 2, display: 1 },
+      { factor: 4, display: 2 },
+      { factor: 10, display: 5 },
+    ];
+    expect(z.activeIndex(options, 1)).toBe(0);
+    expect(z.activeIndex(options, 2)).toBe(1);
+    expect(z.activeIndex(options, 3.2)).toBe(1);
+    expect(z.activeIndex(options, 4)).toBe(2);
+    expect(z.activeIndex(options, 30)).toBe(3);
+  });
+});
+
+describe('formatExposure', () => {
+  it('mostra ISO, velocidade e EV', () => {
+    expect(formatExposure({ iso: 125.4, duration: 1 / 120, bias: 0 })).toBe('ISO 125   1/120   ±0,0');
+    expect(formatExposure({ iso: 800, duration: 0.5, bias: -0.33 })).toBe('ISO 800   0,5″   −0,3');
+    expect(formatExposure({ iso: 50, duration: 1 / 4000, bias: 0.7 })).toBe('ISO 50   1/4000   +0,7');
   });
 });

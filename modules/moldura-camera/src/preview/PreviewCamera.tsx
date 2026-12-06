@@ -1,6 +1,6 @@
 // Só para o preview no navegador (npm run preview): troca a câmera do iPhone por um caso do benchmark.
 // A cena (mapas, caixas, rótulos, posição do celular) vem de bench/casos.json; a foto, da URL.
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useImperativeHandle, useState } from 'react';
 import { Image, type LayoutChangeEvent, View } from 'react-native';
 
 import type { MolduraCameraViewProps, Permissions, RawScene } from '../MolduraCamera.types';
@@ -33,19 +33,15 @@ export const MolduraCamera = {
   discardCapture() {},
 };
 
-export function MolduraCameraView({ ref, style, onScene, onReady }: MolduraCameraViewProps) {
-  const cb = useRef(onScene);
-  cb.current = onScene;
-  const ready = useRef(onReady);
-  ready.current = onReady;
+export function MolduraCameraView({ ref, style, onScene, onReady, exposureBias }: MolduraCameraViewProps) {
   const [size, setSize] = useState({ w: 0, h: 0 });
-
-  useImperativeHandle(ref, () => ({
-    capturePhoto: async () => ({ path: foto, uri: foto, width: 3024, height: 4032, savedCrop: false }),
-  }));
-
-  useEffect(() => {
-    ready.current?.({
+  const emitScene = useEffectEvent((t: number) => {
+    // Exposição simulada, para a leitura no topo do visor aparecer nos prints.
+    const exposure = { iso: 125, duration: 1 / 120, bias: exposureBias ?? 0 };
+    onScene?.({ nativeEvent: { ...caso!.cena, roll, t, exposure } } as never);
+  });
+  const emitReady = useEffectEvent(() => {
+    onReady?.({
       nativeEvent: {
         zoomOptions: [
           { factor: 1, display: 0.5 },
@@ -57,19 +53,31 @@ export function MolduraCameraView({ ref, style, onScene, onReady }: MolduraCamer
         minZoom: 1,
         maxZoom: 30,
         displayMultiplier: 0.5,
+        hasFlash: true,
+        minExposureBias: -8,
+        maxExposureBias: 8,
+        canMuteShutter: true,
       },
     } as never);
+  });
+
+  useImperativeHandle(ref, () => ({
+    capturePhoto: async () => ({ path: foto, uri: foto, width: 3024, height: 4032, savedCrop: false }),
+    focusAt: async () => {},
+  }));
+
+  useEffect(() => {
+    emitReady();
     if (!caso) return;
     let t = 0;
     const id = setInterval(() => {
       t += 125;
-      cb.current?.({ nativeEvent: { ...caso.cena, roll, t } } as never);
+      emitScene(t);
     }, 125);
     return () => clearInterval(id);
   }, []);
 
-  const onLayout = (e: LayoutChangeEvent) =>
-    setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height });
+  const onLayout = (e: LayoutChangeEvent) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height });
   const { w, h } = size;
   const img =
     giro === 0

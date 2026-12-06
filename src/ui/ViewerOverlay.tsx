@@ -17,7 +17,9 @@ export function ViewerOverlay({ viewer, unit, grid }: Props) {
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {top > 0.5 && <View style={[styles.mask, { left: 0, top: 0, width: totalW, height: top }]} />}
-      {top > 0.5 && <View style={[styles.mask, { left: 0, top: top + height, width: totalW, height: totalH - top - height }]} />}
+      {top > 0.5 && (
+        <View style={[styles.mask, { left: 0, top: top + height, width: totalW, height: totalH - top - height }]} />
+      )}
       {left > 0.5 && <View style={[styles.mask, { left: 0, top, width: left, height }]} />}
       {left > 0.5 && <View style={[styles.mask, { left: left + width, top, width: totalW - left - width, height }]} />}
       {grid && (
@@ -32,9 +34,9 @@ export function ViewerOverlay({ viewer, unit, grid }: Props) {
   );
 }
 
-const line = 'rgba(255,255,255,0.28)';
+const line = 'rgba(255,255,255,0.3)';
 const styles = StyleSheet.create({
-  mask: { position: 'absolute', backgroundColor: colors.scrim },
+  mask: { position: 'absolute', backgroundColor: colors.mask },
   v: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: line },
   h: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: line },
 });

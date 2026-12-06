@@ -1,5 +1,15 @@
-import { type ReactNode, useEffect, useRef } from 'react';
-import { Animated, type StyleProp, type ViewStyle } from 'react-native';
+import { type ReactNode, useEffect } from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { SPRING } from './kit/motion';
 
 type Props = {
   /** Giro em graus, sentido horário. */
@@ -9,15 +19,31 @@ type Props = {
   children: ReactNode;
 };
 
-/** Gira o conteúdo no lugar, com animação curta, como os ícones da Câmera do iPhone. */
+/**
+ * Gira o conteúdo no lugar quando o iPhone vira, como os ícones da Câmera: o layout fica parado.
+ * Com Reduzir Movimento, troca o giro por um fade.
+ */
 export function Rotating({ deg, style, pointerEvents, children }: Props) {
-  const value = useRef(new Animated.Value(deg)).current;
+  const reduce = useReducedMotion();
+  const rotation = useSharedValue(deg);
+  const opacity = useSharedValue(1);
+
   useEffect(() => {
-    Animated.timing(value, { toValue: deg, duration: 260, useNativeDriver: true }).start();
-  }, [deg, value]);
-  const rotate = value.interpolate({ inputRange: [-360, 360], outputRange: ['-360deg', '360deg'] });
+    if (reduce) {
+      opacity.set(withSequence(withTiming(0, { duration: 90 }), withTiming(1, { duration: 120 })));
+      rotation.set(withSequence(withTiming(rotation.get(), { duration: 90 }), withTiming(deg, { duration: 0 })));
+    } else {
+      rotation.set(withSpring(deg, SPRING));
+    }
+  }, [deg, reduce, rotation, opacity]);
+
+  const animated = useAnimatedStyle(() => ({
+    opacity: opacity.get(),
+    transform: [{ rotate: `${rotation.get()}deg` }],
+  }));
+
   return (
-    <Animated.View pointerEvents={pointerEvents} style={[style, { transform: [{ rotate }] }]}>
+    <Animated.View pointerEvents={pointerEvents} style={[style, animated]}>
       {children}
     </Animated.View>
   );

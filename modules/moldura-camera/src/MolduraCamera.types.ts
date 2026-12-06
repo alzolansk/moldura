@@ -1,5 +1,5 @@
 /** Tipos compartilhados entre a câmera nativa (iPhone) e a câmera simulada do preview no navegador. */
-import type { ComponentType, Ref } from 'react';
+import type { Ref } from 'react';
 import type { NativeSyntheticEvent, ViewProps } from 'react-native';
 
 export type PermissionState = 'granted' | 'denied' | 'undetermined';
@@ -34,6 +34,8 @@ export type RawScene = {
   labels?: { id: string; confidence: number }[];
   /** Luz média da cena: luminância 0..1 e calor (vermelho menos azul, -1..1), a cada ~0,5 s. */
   light?: { lum: number; warmth: number };
+  /** Exposição atual: ISO, tempo do obturador em segundos e compensação em EV. */
+  exposure?: { iso: number; duration: number; bias: number };
   width: number;
   height: number;
   t: number;
@@ -68,10 +70,21 @@ export type ReadyEvent = {
   maxZoom?: number;
   /** Fator do dispositivo vezes isto dá o zoom mostrado (0,5 / 1 / 2…). */
   displayMultiplier?: number;
+  /** O aparelho tem flash traseiro. */
+  hasFlash?: boolean;
+  /** Faixa da compensação de exposição, em EV. */
+  minExposureBias?: number;
+  maxExposureBias?: number;
+  /** O iOS deixa desligar o som do obturador (iOS 18+, conforme o país). */
+  canMuteShutter?: boolean;
 };
+
+export type FlashMode = 'off' | 'on' | 'auto';
 
 export type MolduraCameraHandle = {
   capturePhoto(options: CaptureOptions): Promise<CaptureResult>;
+  /** Foco e exposição no ponto (0..1 no visor, origem em cima à esquerda). lock = TRAVA AE/AF. */
+  focusAt(x: number, y: number, lock: boolean): Promise<void>;
 };
 
 export type MolduraCameraViewProps = ViewProps & {
@@ -80,9 +93,16 @@ export type MolduraCameraViewProps = ViewProps & {
   analysisRate?: number;
   /** Fator de zoom do dispositivo, um dos `ZoomOption.factor` recebidos no onReady. */
   zoomFactor?: number;
+  /** Compensação de exposição em EV. */
+  exposureBias?: number;
+  flashMode?: FlashMode;
+  /** false pede ao iOS para não tocar o som do obturador, onde é permitido. */
+  shutterSound?: boolean;
   onScene?: (event: NativeSyntheticEvent<RawScene>) => void;
   onReady?: (event: NativeSyntheticEvent<ReadyEvent>) => void;
   onCameraError?: (event: NativeSyntheticEvent<{ message: string }>) => void;
+  /** A cena mudou depois de um toque de foco sem trava: foco no centro e compensação zerada. */
+  onFocusReset?: () => void;
 };
 
 export type NativeModuleShape = {

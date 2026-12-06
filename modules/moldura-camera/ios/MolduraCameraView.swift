@@ -12,6 +12,8 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
   let onScene = EventDispatcher()
   let onReady = EventDispatcher()
   let onCameraError = EventDispatcher()
+  /// O iOS voltou o foco e a exposição para o centro (a cena mudou depois de um toque sem trava).
+  let onFocusReset = EventDispatcher()
 
   private static let heatSize = 34
 
@@ -30,6 +32,12 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
   private var wideFactor: CGFloat = 1
   /// Zoom pedido pelo JS antes da câmera ficar pronta.
   private var pendingZoom: CGFloat?
+  /// Flash da próxima foto: "off", "on" ou "auto".
+  private var flashMode: AVCaptureDevice.FlashMode = .off
+  /// false pede ao iOS para não tocar o som do obturador (iOS 18+, onde a lei permite).
+  private var shutterSound = true
+  /// Observador do aviso de mudança da cena depois de um toque de foco.
+  private var subjectObserver: NSObjectProtocol?
 
   // Só na main thread.
   private var wantsRunning = true
@@ -44,6 +52,8 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
   private var cachedPeople: [[Double]] = []
   private var cachedAnimals: [[Double]] = []
   private var cachedBright: [Double] = []
+  /// Mesmo dispositivo da sessão, só para ler ISO, velocidade e compensação.
+  private var exposureDevice: AVCaptureDevice?
   private let ciContext = CIContext(options: [.workingColorSpace: NSNull()])
 
   private var captureDelegates: [Int64: PhotoCaptureDelegate] = [:]
@@ -68,6 +78,7 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+    if let subjectObserver { NotificationCenter.default.removeObserver(subjectObserver) }
     motion.stopDeviceMotionUpdates()
     let session = self.session
     sessionQueue.async {
@@ -128,11 +139,11 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
         self.configureIfNeeded()
         if self.configured && !self.session.isRunning {
           self.session.startRunning()
-          let zoomInfo = self.zoomInfo()
+          let readyInfo = self.readyInfo()
           DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.setPortrait(self.previewLayer.connection)
-            self.onReady(zoomInfo)
+            self.onReady(readyInfo)
           }
         }
       } else if self.session.isRunning {
@@ -200,6 +211,14 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     }
 
     self.device = device
+    analysisQueue.async { [weak self] in
+      self?.exposureDevice = device
+    }
+    subjectObserver = NotificationCenter.default.addObserver(
+      forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: device, queue: nil
+    ) { [weak self] _ in
+      self?.subjectAreaChanged()
+    }
     let hasUltraWide = device.constituentDevices.contains { $0.deviceType == .builtInUltraWideCamera }
     if hasUltraWide, let first = device.virtualDeviceSwitchOverVideoZoomFactors.first {
       wideFactor = CGFloat(truncating: first)
@@ -224,6 +243,121 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     }
 
     configured = true
+  }
+
+  // MARK: - Foco, exposição, flash e som
+
+  /// O que o JS precisa saber quando a câmera abre: atalhos de zoom, flash, faixa da exposição e som.
+  private func readyInfo() -> [String: Any] {
+    var info = zoomInfo()
+    guard let device else { return info }
+    info["hasFlash"] = device.hasFlash && photoOutput.supportedFlashModes.contains(.on)
+    info["minExposureBias"] = Double(device.minExposureTargetBias)
+    info["maxExposureBias"] = Double(device.maxExposureTargetBias)
+    var canMute = false
+    if #available(iOS 18.0, *) {
+      canMute = photoOutput.isShutterSoundSuppressionSupported
+    }
+    info["canMuteShutter"] = canMute
+    return info
+  }
+
+  /// Foco e exposição no ponto tocado (x, y de 0 a 1 no visor, origem em cima à esquerda).
+  /// Com lock, foca e mede uma vez e trava (TRAVA AE/AF). Sem lock, segue contínuo naquele ponto
+  /// até a cena mudar, e aí volta para o centro.
+  func focus(x: Double, y: Double, lock: Bool) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let size = self.bounds.size
+      guard size.width > 0, size.height > 0 else { return }
+      let layerPoint = CGPoint(
+        x: CGFloat(max(0, min(1, x))) * size.width,
+        y: CGFloat(max(0, min(1, y))) * size.height
+      )
+      let point = self.previewLayer.captureDevicePointConverted(fromLayerPoint: layerPoint)
+      self.sessionQueue.async { [weak self] in
+        guard let self, self.configured, let device = self.device else { return }
+        self.applyFocus(device, point: point, lock: lock, monitor: !lock)
+      }
+    }
+  }
+
+  /// Só no sessionQueue.
+  private func applyFocus(_ device: AVCaptureDevice, point: CGPoint, lock: Bool, monitor: Bool) {
+    do {
+      try device.lockForConfiguration()
+      let focusMode: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
+      if device.isFocusPointOfInterestSupported {
+        device.focusPointOfInterest = point
+      }
+      if device.isFocusModeSupported(focusMode) {
+        device.focusMode = focusMode
+      }
+      let exposureMode: AVCaptureDevice.ExposureMode = lock ? .autoExpose : .continuousAutoExposure
+      if device.isExposurePointOfInterestSupported {
+        device.exposurePointOfInterest = point
+      }
+      if device.isExposureModeSupported(exposureMode) {
+        device.exposureMode = exposureMode
+      }
+      device.isSubjectAreaChangeMonitoringEnabled = monitor
+      device.unlockForConfiguration()
+    } catch {
+      // Mantém o foco atual.
+    }
+  }
+
+  /// A cena mudou depois de um toque sem trava: volta ao centro, contínuo, sem compensação.
+  private func subjectAreaChanged() {
+    sessionQueue.async { [weak self] in
+      guard let self, self.configured, let device = self.device else { return }
+      self.applyFocus(device, point: CGPoint(x: 0.5, y: 0.5), lock: false, monitor: false)
+      do {
+        try device.lockForConfiguration()
+        device.setExposureTargetBias(0, completionHandler: nil)
+        device.unlockForConfiguration()
+      } catch {
+        // Mantém a compensação.
+      }
+      DispatchQueue.main.async { [weak self] in
+        self?.onFocusReset()
+      }
+    }
+  }
+
+  /// Compensação da exposição em EV, dentro da faixa do aparelho.
+  func setExposureBias(_ ev: Double?) {
+    let value = Float(ev ?? 0)
+    sessionQueue.async { [weak self] in
+      guard let self, self.configured, let device = self.device else { return }
+      let clamped = max(device.minExposureTargetBias, min(device.maxExposureTargetBias, value))
+      do {
+        try device.lockForConfiguration()
+        device.setExposureTargetBias(clamped, completionHandler: nil)
+        device.unlockForConfiguration()
+      } catch {
+        // Mantém a compensação.
+      }
+    }
+  }
+
+  func setFlashMode(_ mode: String?) {
+    let value: AVCaptureDevice.FlashMode
+    switch mode {
+    case "on": value = .on
+    case "auto": value = .auto
+    default: value = .off
+    }
+    sessionQueue.async { [weak self] in
+      self?.flashMode = value
+    }
+  }
+
+  func setShutterSound(_ on: Bool?) {
+    let value = on ?? true
+    sessionQueue.async { [weak self] in
+      self?.shutterSound = value
+    }
   }
 
   // MARK: - Zoom
@@ -402,6 +536,16 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       payload["rot"] = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
     }
     if let light { payload["light"] = light }
+    if let d = exposureDevice {
+      let seconds = CMTimeGetSeconds(d.exposureDuration)
+      if seconds.isFinite && seconds > 0 {
+        payload["exposure"] = [
+          "iso": Double(d.iso),
+          "duration": seconds,
+          "bias": Double(d.exposureTargetBias)
+        ]
+      }
+    }
     if let h = horizon.results?.first {
       payload["horizon"] = Double(h.angle) * 180.0 / Double.pi
     }
@@ -522,6 +666,14 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       }
       settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
       settings.photoQualityPrioritization = .balanced
+      if self.photoOutput.supportedFlashModes.contains(self.flashMode) {
+        settings.flashMode = self.flashMode
+      }
+      if #available(iOS 18.0, *) {
+        if !self.shutterSound && self.photoOutput.isShutterSoundSuppressionSupported {
+          settings.isShutterSoundSuppressionEnabled = true
+        }
+      }
       self.setRotation(self.photoOutput.connection(with: .video), rotation)
 
       let id = settings.uniqueID

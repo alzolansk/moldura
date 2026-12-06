@@ -1,8 +1,18 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 
 import { MolduraCamera } from '../../modules/moldura-camera';
 import { PHOTO_H } from '../engine';
+import { Icon } from './kit/Icon';
 import { colors } from './theme';
 
 export const LOOKS: { id: string; name: string }[] = [
@@ -70,17 +80,22 @@ export function ReviewScreen({ path, preview, insets, onSave, onDelete }: Props)
         )}
       </View>
 
-      <View style={styles.tabs}>
-        <View style={styles.tabActive}>
-          <Text style={styles.tabText}>Estilos</Text>
-        </View>
-      </View>
+      <Text style={styles.section} accessibilityRole="header">
+        ESTILOS
+      </Text>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.looks}>
         {LOOKS.map((l) => {
           const active = l.id === look;
           return (
-            <Pressable key={l.id} onPress={() => choose(l.id)} style={styles.look}>
+            <Pressable
+              key={l.id}
+              onPress={() => choose(l.id)}
+              style={styles.look}
+              accessibilityRole="button"
+              accessibilityLabel={`Estilo ${l.name}`}
+              accessibilityState={{ selected: active }}
+            >
               <View style={[styles.lookThumb, active && styles.lookThumbActive]}>
                 {thumbs[l.id] ? <Image source={{ uri: thumbs[l.id] }} style={styles.photo} /> : null}
               </View>
@@ -91,7 +106,15 @@ export function ReviewScreen({ path, preview, insets, onSave, onDelete }: Props)
       </ScrollView>
 
       <View style={styles.actions}>
-        <Pressable onPress={onDelete} hitSlop={10} disabled={saving}>
+        <Pressable
+          onPress={onDelete}
+          hitSlop={10}
+          disabled={saving}
+          style={({ pressed }) => [styles.deleteButton, pressed && { opacity: 0.6 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Apagar a foto"
+        >
+          <Icon name="trash" size={18} color={colors.red} />
           <Text style={styles.delete}>Apagar</Text>
         </Pressable>
         <Pressable
@@ -104,9 +127,19 @@ export function ReviewScreen({ path, preview, insets, onSave, onDelete }: Props)
               setSaving(false);
             }
           }}
-          style={styles.save}
+          style={({ pressed }) => [styles.save, pressed && { opacity: 0.8 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Salvar com o estilo ${LOOKS.find((l) => l.id === look)?.name ?? ''}`}
+          accessibilityState={{ busy: saving }}
         >
-          {saving ? <ActivityIndicator color="#1A1400" /> : <Text style={styles.saveText}>✓ Salvar</Text>}
+          {saving ? (
+            <ActivityIndicator color="#000" />
+          ) : (
+            <>
+              <Icon name="check" size={16} color="#000" />
+              <Text style={styles.saveText}>Salvar</Text>
+            </>
+          )}
         </Pressable>
       </View>
     </View>
@@ -114,8 +147,16 @@ export function ReviewScreen({ path, preview, insets, onSave, onDelete }: Props)
 }
 
 const styles = StyleSheet.create({
-  root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.bg, alignItems: 'center' },
-  photoBox: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.85)', overflow: 'hidden', backgroundColor: '#111' },
+  root: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: colors.bg,
+    alignItems: 'center',
+  },
+  photoBox: { borderRadius: 12, overflow: 'hidden', backgroundColor: colors.cell },
   photo: { width: '100%', height: '100%' },
   loading: {
     position: 'absolute',
@@ -126,39 +167,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabs: { flexDirection: 'row', marginTop: 14 },
-  tabActive: { backgroundColor: '#2C2C2E', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 6 },
-  tabText: { color: colors.text, fontSize: 13, fontWeight: '600' },
-  looks: { paddingHorizontal: 16, gap: 10, paddingTop: 14 },
+  section: { color: colors.secondary, fontSize: 12, fontWeight: '600', letterSpacing: 0.8, marginTop: 18 },
+  looks: { paddingHorizontal: 16, gap: 10, paddingTop: 12 },
   look: { alignItems: 'center', gap: 6 },
   lookThumb: {
     width: 62,
     height: 82,
-    borderRadius: 8,
+    borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: '#1C1C1E',
+    backgroundColor: colors.cell,
     borderWidth: 2,
     borderColor: 'transparent',
   },
   lookThumbActive: { borderColor: colors.yellow },
-  lookName: { color: colors.muted, fontSize: 9, fontWeight: '700', letterSpacing: 0.5 },
+  lookName: { color: colors.secondary, fontSize: 10, fontWeight: '600', letterSpacing: 0.5 },
   actions: {
     marginTop: 'auto',
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingBottom: 6,
   },
-  delete: { color: colors.text, fontSize: 16 },
+  deleteButton: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 10 },
+  delete: { color: colors.red, fontSize: 17 },
   save: {
     minWidth: 112,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     backgroundColor: colors.yellow,
     borderRadius: 22,
     paddingHorizontal: 22,
-    paddingVertical: 11,
+    height: 44,
   },
-  saveText: { color: '#1A1400', fontSize: 16, fontWeight: '700' },
+  saveText: { color: '#000', fontSize: 17, fontWeight: '600' },
 });
