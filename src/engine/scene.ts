@@ -11,8 +11,10 @@ export type Scene = {
   mean: number;
   /** Centro de massa do calor, em coordenadas do motor. */
   subject: Point | null;
-  /** Caixa do assunto, em coordenadas do motor. */
+  /** Caixa do assunto (todos os objetos juntos), em coordenadas do motor. */
   box: Rect | null;
+  /** Cada objeto importante, em coordenadas do motor. O frame sugerido não deve cortar nenhum. */
+  objects: Rect[];
   /** 0..1: quão claro é o assunto. Abaixo de MIN_CONFIDENCE o app não sugere frame. */
   confidence: number;
   /** 0..1: quão espelhado é o calor da esquerda para a direita. */
@@ -32,6 +34,7 @@ const EMPTY = (t: number, tilt: number | null): Scene => ({
   mean: 0,
   subject: null,
   box: null,
+  objects: [],
   confidence: 0,
   symmetry: 0,
   tilt,
@@ -107,15 +110,18 @@ export function analyzeScene(raw: RawScene, orientation: Orientation = 'portrait
         }
       : null;
 
-  // Caixas do Vision: ignorar as que cobrem quase a foto toda.
-  let visionBox: Rect | null = null;
+  // Caixas do Vision: ignorar as que cobrem quase a foto toda e as que não chamam atenção nenhuma.
+  const visionObjects: Rect[] = [];
   for (const b of raw.boxes ?? []) {
     if (!b || b.length !== 4) continue;
     const r = { x: b[0], y: b[1] * PHOTO_H, w: b[2], h: b[3] * PHOTO_H };
-    if (area(r) / PHOTO_H > 0.85) continue;
-    visionBox = visionBox ? union(visionBox, r) : r;
+    if (r.w <= 0 || r.h <= 0 || area(r) / PHOTO_H > 0.85) continue;
+    if (peakIn(heat, S, r) < VISION_MIN_HEAT * max) continue;
+    visionObjects.push(r);
   }
-  const box = visionBox ?? heatBox;
+  const objects = visionObjects.length > 0 ? visionObjects : heatBlobs(heat, S, max);
+  const visionBox = visionObjects.length > 0 ? visionObjects.reduce(union) : null;
+  const box = visionBox ?? (objects.length > 0 ? objects.reduce(union) : heatBox);
 
   // Confiança: um pico bem acima da média indica assunto claro.
   const peak = max / (mean + 1e-6);
@@ -132,7 +138,7 @@ export function analyzeScene(raw: RawScene, orientation: Orientation = 'portrait
   }
   const symmetry = total > 0 ? clamp(1 - diff / (2 * total), 0, 1) : 0;
 
-  return { size: S, heat, integral, max, mean, subject, box, confidence, symmetry, tilt, t: raw.t };
+  return { size: S, heat, integral, max, mean, subject, box, objects, confidence, symmetry, tilt, t: raw.t };
 }
 
 /** Soma do calor dentro de um retângulo do motor (por células inteiras). */
@@ -148,4 +154,62 @@ export function heatSum(scene: Scene, r: Rect): { sum: number; count: number } {
   const I = scene.integral;
   const sum = I[i1 * W + j1] - I[i0 * W + j1] - I[i1 * W + j0] + I[i0 * W + j0];
   return { sum, count: (j1 - j0) * (i1 - i0) };
+}
+
+/** Uma caixa do Vision só conta como objeto se o mapa de atenção tiver pelo menos isto do pico dentro dela. */
+const VISION_MIN_HEAT = 0.2;
+/** Manchas de calor menores que isto (em fração da maior) não contam como objeto. */
+const BLOB_MIN_SHARE = 0.06;
+/** Células acima disto (em fração do pico) formam as manchas. */
+const BLOB_THRESHOLD = 0.35;
+
+function peakIn(heat: Float64Array, S: number, r: Rect): number {
+  const j0 = Math.max(0, Math.floor(r.x * S));
+  const j1 = Math.min(S - 1, Math.ceil((r.x + r.w) * S) - 1);
+  const i0 = Math.max(0, Math.floor((r.y / PHOTO_H) * S));
+  const i1 = Math.min(S - 1, Math.ceil(((r.y + r.h) / PHOTO_H) * S) - 1);
+  let best = 0;
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) best = Math.max(best, heat[i * S + j]);
+  return best;
+}
+
+/** Sem caixas do Vision: cada mancha quente separada vira um objeto. */
+export function heatBlobs(heat: Float64Array, S: number, max: number): Rect[] {
+  const thr = BLOB_THRESHOLD * max;
+  const seen = new Uint8Array(S * S);
+  const blobs: { rect: Rect; sum: number; cells: number }[] = [];
+  for (let start = 0; start < S * S; start++) {
+    if (seen[start] || heat[start] <= thr) continue;
+    const stack = [start];
+    seen[start] = 1;
+    let minI = S, maxI = -1, minJ = S, maxJ = -1, sum = 0, cells = 0;
+    while (stack.length > 0) {
+      const k = stack.pop()!;
+      const i = Math.floor(k / S);
+      const j = k % S;
+      sum += heat[k];
+      cells++;
+      if (i < minI) minI = i;
+      if (i > maxI) maxI = i;
+      if (j < minJ) minJ = j;
+      if (j > maxJ) maxJ = j;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= S || nj >= S) continue;
+        const nk = ni * S + nj;
+        if (!seen[nk] && heat[nk] > thr) {
+          seen[nk] = 1;
+          stack.push(nk);
+        }
+      }
+    }
+    blobs.push({
+      rect: { x: minJ / S, y: (minI / S) * PHOTO_H, w: (maxJ - minJ + 1) / S, h: ((maxI - minI + 1) / S) * PHOTO_H },
+      sum,
+      cells,
+    });
+  }
+  const biggest = Math.max(0, ...blobs.map((b) => b.sum));
+  return blobs.filter((b) => b.sum >= BLOB_MIN_SHARE * biggest).map((b) => b.rect);
 }

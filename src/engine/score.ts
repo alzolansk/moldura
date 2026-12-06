@@ -8,6 +8,8 @@ export const WEIGHTS = { composition: 0.4, margin: 0.25, size: 0.2, edges: 0.15 
 
 /** Desconto máximo para candidatos que pedem para chegar perto (escala 0,55). */
 const EFFORT_PENALTY = 0.08;
+/** Desconto por cortar um objeto: deixar um de fora custa mais do que qualquer ganho de composição. */
+export const CUT_PENALTY = 0.6;
 
 const ANCHORS: Record<ResolvedMode, [number, number][]> = {
   thirds: [
@@ -52,13 +54,10 @@ export function scoreRect(rect: Rect, scene: Scene, mode: ResolvedMode, scale = 
     parts.composition = clamp(1 - best / 0.3, 0, 1);
   }
 
-  // Margem: a caixa do assunto inteira dentro do frame, com folga.
-  const boxArea = area(scene.box);
-  if (boxArea > 0) {
-    const inner = shrink(rect, 0.04 * Math.min(rect.w, rect.h));
-    const frac = area(intersect(scene.box, inner)) / boxArea;
-    parts.margin = frac * frac;
-  }
+  // Margem: cada objeto inteiro dentro do frame, com folga. Vale o pior deles.
+  const inner = shrink(rect, 0.04 * Math.min(rect.w, rect.h));
+  const kept = keptFraction(scene.objects.length > 0 ? scene.objects : [scene.box], inner);
+  parts.margin = kept * kept;
 
   // Tamanho: o assunto ocupando de 15% a 60% do frame.
   const ratio = area(intersect(scene.box, rect)) / area(rect);
@@ -84,5 +83,17 @@ export function scoreRect(rect: Rect, scene: Scene, mode: ResolvedMode, scale = 
     WEIGHTS.size * parts.size +
     WEIGHTS.edges * parts.edges;
   total -= EFFORT_PENALTY * clamp((1 - scale) / 0.45, 0, 1);
+  total -= CUT_PENALTY * (1 - kept);
   return { total: Math.max(0, total), parts };
+}
+
+/** Quanto do objeto mais cortado fica dentro do frame (1 = todos inteiros). */
+export function keptFraction(objects: Rect[], frame: Rect): number {
+  let worst = 1;
+  for (const o of objects) {
+    const a = area(o);
+    if (a <= 0) continue;
+    worst = Math.min(worst, area(intersect(o, frame)) / a);
+  }
+  return worst;
 }
