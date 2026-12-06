@@ -16,6 +16,14 @@ export type RawScene = {
   heatSize: number;
   /** Caixas dos objetos salientes [x, y, w, h], normalizadas 0..1, origem em cima à esquerda. */
   boxes: number[][];
+  /** Pessoas detectadas [x, y, w, h], mesmo formato das caixas. */
+  people?: number[][];
+  /** Animais detectados [x, y, w, h]. */
+  animals?: number[][];
+  /** Brilho (maior canal, 0..1) do ponto mais claro de cada célula, heatSize x heatSize. */
+  bright?: number[];
+  /** Velocidade de giro do celular (rad/s). Perto de zero = parado. */
+  rot?: number;
   /** Ângulo do horizonte em graus, quando o Vision encontra um. */
   horizon?: number;
   /** Inclinação do celular em graus (positivo = girado no sentido horário). */

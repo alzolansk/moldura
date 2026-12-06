@@ -19,17 +19,24 @@ describe('vários assuntos', () => {
 
   it('não corta o assunto menor (dois cachorros longe um do outro)', () => {
     // Um grande à esquerda e um pequeno à direita, como na foto dos cachorros.
-    const raw = (t: number) => blobsScene([[0.15, 0.25, 0.07, 1], [0.15, 0.85, 0.035, 0.7]], t);
+    // O detector de animais do iPhone marca os dois.
+    const raw = (t: number) => ({
+      ...blobsScene([[0.15, 0.25, 0.07, 1], [0.15, 0.85, 0.035, 0.7]], t),
+      animals: [
+        [0.06, 0.13, 0.18, 0.24],
+        [0.11, 0.79, 0.08, 0.12],
+      ],
+    });
     const frame = run(raw);
     const s = analyzeScene(raw(0));
-    expect(keptFraction(s.objects, frame)).toBeGreaterThan(0.95);
+    expect(keptFraction(s.objects.map((o) => o.rect), frame)).toBeGreaterThan(0.95);
   });
 
   it('mantém o barco junto do sol', () => {
     const raw = (t: number) => blobsScene([[0.45, 0.5, 0.05, 1], [0.4, 0.92, 0.02, 0.6]], t);
     const frame = run(raw, 'thirds');
     const s = analyzeScene(raw(0));
-    expect(keptFraction(s.objects, frame)).toBeGreaterThan(0.95);
+    expect(keptFraction(s.objects.map((o) => o.rect), frame)).toBeGreaterThan(0.95);
   });
 
   it('usa as caixas do Vision quando existem', () => {
@@ -38,6 +45,6 @@ describe('vários assuntos', () => {
     const s = analyzeScene(raw);
     // A segunda caixa não tem atenção nenhuma: fica de fora.
     expect(s.objects).toHaveLength(1);
-    expect(s.objects[0].y).toBeCloseTo(0.25 * PHOTO_H);
+    expect(s.objects[0].rect.y).toBeCloseTo(0.25 * PHOTO_H);
   });
 });

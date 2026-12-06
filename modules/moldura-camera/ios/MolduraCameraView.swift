@@ -40,6 +40,10 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
   private var minInterval: CFTimeInterval = 1.0 / 8.0
   private var lastAnalysis: CFTimeInterval = 0
   private var analysisCount = 0
+  // Resultados que não rodam em toda análise ficam guardados e vão em todas.
+  private var cachedPeople: [[Double]] = []
+  private var cachedAnimals: [[Double]] = []
+  private var cachedBright: [Double] = []
   private let ciContext = CIContext(options: [.workingColorSpace: NSNull()])
 
   private var captureDelegates: [Int64: PhotoCaptureDelegate] = [:]
@@ -348,8 +352,20 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       }
     }
 
-    // A cada 4 análises: o que é o assunto (classificação no aparelho) e como está a luz.
     analysisCount += 1
+
+    // A cada 2 análises: onde estão pessoas e animais (eles mandam no assunto principal).
+    if analysisCount % 2 == 0 {
+      let humans = VNDetectHumanRectanglesRequest()
+      humans.upperBodyOnly = false
+      let animals = VNRecognizeAnimalsRequest()
+      if (try? handler.perform([humans, animals])) != nil {
+        cachedPeople = (humans.results ?? []).filter { $0.confidence > 0.5 }.map { Self.topLeft($0.boundingBox) }
+        cachedAnimals = (animals.results ?? []).filter { $0.confidence > 0.5 }.map { Self.topLeft($0.boundingBox) }
+      }
+    }
+
+    // A cada 4 análises: o que é o assunto (classificação no aparelho), como está a luz e onde ela estoura.
     var labels: [[String: Any]] = []
     var light: [String: Double]?
     if analysisCount % 4 == 1 {
@@ -367,6 +383,7 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
         }
       }
       light = averageLight(pixelBuffer)
+      if let grid = brightGrid(pixelBuffer) { cachedBright = grid }
     }
 
     var payload: [String: Any] = [
@@ -378,6 +395,12 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
       "t": now * 1000
     ]
     if !labels.isEmpty { payload["labels"] = labels }
+    payload["people"] = cachedPeople
+    payload["animals"] = cachedAnimals
+    if !cachedBright.isEmpty { payload["bright"] = cachedBright }
+    if let r = motion.deviceMotion?.rotationRate {
+      payload["rot"] = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
+    }
     if let light { payload["light"] = light }
     if let h = horizon.results?.first {
       payload["horizon"] = Double(h.angle) * 180.0 / Double.pi
@@ -390,6 +413,47 @@ final class MolduraCameraView: ExpoView, AVCaptureVideoDataOutputSampleBufferDel
     DispatchQueue.main.async { [weak self] in
       self?.onScene(payload)
     }
+  }
+
+  /// Caixa do Vision (origem embaixo à esquerda) para [x, y, w, h] com origem em cima à esquerda.
+  private static func topLeft(_ b: CGRect) -> [Double] {
+    return [Double(b.minX), Double(1 - b.maxY), Double(b.width), Double(b.height)]
+  }
+
+  /// Brilho (maior canal, 0..1) de cada célula de uma grade heatSize x heatSize, pelo ponto mais claro.
+  /// Um neon fino ou o sol pequeno ainda aparecem, porque a dilatação espalha o brilho antes de reduzir.
+  private func brightGrid(_ buffer: CVPixelBuffer) -> [Double]? {
+    let size = Self.heatSize
+    let fine = size * 4
+    let image = CIImage(cvPixelBuffer: buffer)
+    let e = image.extent
+    guard e.width > 0, e.height > 0 else { return nil }
+    let mid = image
+      .transformed(by: CGAffineTransform(scaleX: CGFloat(fine * 4) / e.width, y: CGFloat(fine * 4) / e.height))
+      .applyingFilter("CIMorphologyMaximum", parameters: ["inputRadius": 3])
+      .transformed(by: CGAffineTransform(scaleX: 0.25, y: 0.25))
+    let rect = CGRect(x: 0, y: 0, width: fine, height: fine)
+    guard let cg = ciContext.createCGImage(mid, from: rect) else { return nil }
+    var px = [UInt8](repeating: 0, count: fine * fine * 4)
+    let drawn: Bool = px.withUnsafeMutableBytes { raw in
+      guard let ctx = CGContext(
+        data: raw.baseAddress, width: fine, height: fine, bitsPerComponent: 8, bytesPerRow: fine * 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return false }
+      ctx.draw(cg, in: rect)
+      return true
+    }
+    guard drawn else { return nil }
+    var grid = [Double](repeating: 0, count: size * size)
+    for y in 0..<fine {
+      for x in 0..<fine {
+        let i = (y * fine + x) * 4
+        let v = Double(max(px[i], px[i + 1], px[i + 2])) / 255
+        let k = (y / 4) * size + (x / 4)
+        if v > grid[k] { grid[k] = v }
+      }
+    }
+    return grid
   }
 
   /// Luminância média (0..1) e "calor" (vermelho menos azul) da cena.

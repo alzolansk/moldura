@@ -185,6 +185,7 @@ export function CameraScreen() {
         zoom: zi && z != null ? { zoom: z, min: zi.minZoom ?? 1, max: maxAuto } : null,
         autoCapture: s.autoCapture,
         tolerance: s.tolerance,
+        scene,
       });
       lastFrame.current = out.frame;
 
@@ -298,7 +299,7 @@ export function CameraScreen() {
             ]}
           >
             <Text numberOfLines={1} style={[styles.sideStatusText, { color: toneColor }]}>
-              {ui.flow.message}
+              {ui.flow.detail ? `${ui.flow.message} · ${ui.flow.detail}` : ui.flow.message}
             </Text>
           </View>
         )}
@@ -326,9 +327,16 @@ export function CameraScreen() {
       </View>
 
       <View style={styles.bottom}>
-        <Text numberOfLines={1} style={[styles.status, { color: toneColor }]}>
-          {landscape ? ' ' : ui.flow.message}
-        </Text>
+        <View style={styles.statusBox}>
+          <Text numberOfLines={1} style={[styles.status, { color: toneColor }]}>
+            {landscape ? ' ' : ui.flow.message}
+          </Text>
+          {!landscape && ui.flow.detail ? (
+            <Text numberOfLines={1} style={styles.statusDetail}>
+              {ui.flow.detail}
+            </Text>
+          ) : null}
+        </View>
 
         <View style={styles.zoomRow}>
           {zoomInfo && (
@@ -422,7 +430,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-evenly',
     minHeight: BOTTOM_MIN,
   },
+  statusBox: { alignItems: 'center', minHeight: 36, justifyContent: 'center' },
   status: { fontSize: 13, fontWeight: '600', paddingHorizontal: 24 },
+  statusDetail: { fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 3, paddingHorizontal: 24 },
   sideStatus: { position: 'absolute', height: 30, alignItems: 'center', justifyContent: 'center' },
   sideStatusText: {
     fontSize: 13,

@@ -42,9 +42,32 @@ export function translateLabel(id: string): string {
   return PT[id] ?? id.replace(/_/g, ' ');
 }
 
-/** Junta os rótulos vistos durante a leitura da cena. */
+const PEOPLE = new Set(['people', 'person', 'adult', 'child', 'baby', 'crowd', 'portrait', 'selfie', 'face']);
+const ANIMALS = new Set([
+  'dog', 'puppy', 'cat', 'kitten', 'bird', 'horse', 'cow', 'fish', 'butterfly', 'insect', 'animal', 'pet',
+]);
+/** Pessoa fazendo algo: o objeto vira o nome da pessoa ("leitor" em vez de "livro"). */
+const ACTIVITY: Record<string, string> = {
+  book: 'leitor', bicycle: 'ciclista', guitar: 'músico', musical_instrument: 'músico', ball: 'jogador',
+};
+/** Rótulos de pessoa mais específicos que "pessoa". */
+const PERSON_SPECIFIC = ['baby', 'child'];
+
+export type SubjectKind = 'person' | 'animal' | 'object' | 'light';
+
+/** Plural simples para nomes de assunto ("cachorro" vira "cachorros", "leitor" vira "leitores"). */
+export function plural(word: string): string {
+  if (/[aeiouáéíóú]$/i.test(word)) return `${word}s`;
+  if (/[rz]$/i.test(word)) return `${word}es`;
+  if (/m$/i.test(word)) return `${word.slice(0, -1)}ns`;
+  return word;
+}
+
+/** Junta os rótulos vistos durante a leitura da cena. Pessoa ganha de animal, que ganha de objeto. */
 export class LabelVote {
   private scores = new Map<string, number>();
+  private kinds = new Map<SubjectKind, number>();
+  private count = 0;
 
   add(labels: { id: string; confidence: number }[] | undefined) {
     for (const l of labels ?? []) {
@@ -52,15 +75,39 @@ export class LabelVote {
     }
   }
 
-  clear() {
-    this.scores.clear();
+  /** O que o detector viu como assunto principal nesta análise, e quantos. */
+  addKind(kind: SubjectKind | null, count = 1) {
+    if (!kind) return;
+    this.kinds.set(kind, (this.kinds.get(kind) ?? 0) + 1);
+    if (kind === 'person' || kind === 'animal') this.count = Math.max(this.count, count);
   }
 
-  /** O rótulo específico mais votado, em português, ou null. */
+  clear() {
+    this.scores.clear();
+    this.kinds.clear();
+    this.count = 0;
+  }
+
+  /** O rótulo mais importante, em português, ou null. */
   best(): string | null {
     const sorted = [...this.scores.entries()].sort((a, b) => b[1] - a[1]);
+    const top = sorted.length > 0 ? sorted[0][1] : 0;
+    const voted = (ids: Set<string> | string[]) =>
+      sorted.filter(([id, score]) => (Array.isArray(ids) ? ids.includes(id) : ids.has(id)) && score >= 0.25 * top);
+    const seen = (k: SubjectKind) => (this.kinds.get(k) ?? 0) > 0;
+    const many = (word: string) => (this.count >= 2 ? plural(word) : word);
+
+    if (seen('person') || voted(PEOPLE).length > 0) {
+      const act = sorted.find(([id, score]) => ACTIVITY[id] && score >= 0.15 * top);
+      if (act) return many(ACTIVITY[act[0]]);
+      const specific = PERSON_SPECIFIC.find((id) => this.scores.has(id));
+      return many(specific ? translateLabel(specific) : 'pessoa');
+    }
+    if (seen('animal') || voted(ANIMALS).length > 0) {
+      const animal = voted(ANIMALS).find(([id]) => id !== 'animal' && id !== 'pet');
+      return many(animal ? translateLabel(animal[0]) : 'animal');
+    }
     if (sorted.length === 0) return null;
-    const top = sorted[0][1];
     const specific = sorted.find(([id, score]) => !GENERIC.has(id) && score >= 0.25 * top);
     return translateLabel((specific ?? sorted[0])[0]);
   }

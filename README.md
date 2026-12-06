@@ -24,7 +24,10 @@ Para gerar um build novo: Actions > iOS IPA > Run workflow, ou crie uma tag `mol
 - Atalhos de zoom (,5× / 1× / 2× / 3× / 5×, conforme o iPhone) usam as lentes físicas ou o 2x de resolução nativa do sensor de 48 MP.
 - Proporção (3:4, 4:5, 1:1, 9:16) e grade no menu do canto do visor. Composição, sensibilidade, vibração e recorte na engrenagem.
 - Toque em ✕ para cancelar a leitura e em ↻ para ler outra cena.
-- Com mais de um assunto (dois cachorros, o sol e um barco), o alvo mantém todos inteiros no quadro e compõe o grupo.
+- Assunto principal: pessoa, depois animal, depois objeto ("leitor" ganha de "livro"). Com vários do mesmo tipo (dois cachorros), o alvo mantém todos.
+- Fontes de luz (neon, letreiro, janela estourada, sol) podem aparecer, mas nunca obrigam o alvo a incluir.
+- Quando o quadro atual já está perto do melhor, a tela mostra **Composição boa** e o motivo ("leitor nos terços, nível ok").
+- A captura automática só dispara depois de cerca de 1 segundo travado com o celular parado.
 - Funciona com o celular deitado: a tela fica em pé como na Câmera do iPhone, mas os ícones giram, a frase corre pela borda de baixo, as direções seguem o que você vê e a foto sai na horizontal.
 
 ## Desenvolvimento

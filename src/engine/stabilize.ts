@@ -14,6 +14,8 @@ export const TUNING = {
   extentSmoothing: 0.3,
   /** Por quanto tempo (ms) o frame fica na tela depois que o assunto some. */
   holdLostMs: 1200,
+  /** O quadro atual conta como bom quando fica a menos disto da melhor nota. */
+  approveSlack: 0.04,
 };
 
 /**
@@ -29,6 +31,9 @@ export type TrackerOutput = {
   score: number;
   locked: boolean;
   confident: boolean;
+  /** Nota do que já está no visor, e a melhor nota entre os candidatos. */
+  viewerScore: number;
+  bestScore: number;
 };
 
 export class FrameTracker {
@@ -39,6 +44,8 @@ export class FrameTracker {
   private lastConfident = -Infinity;
   private aspect: AspectKey | null = null;
   private mode: CompositionMode | null = null;
+  private lastScene: Scene | null = null;
+  private bestScore = 0;
   locked = false;
 
   reset() {
@@ -47,6 +54,19 @@ export class FrameTracker {
     this.extent = null;
     this.challenger = null;
     this.locked = false;
+    this.bestScore = 0;
+  }
+
+  /** O quadro atual está perto da melhor nota? */
+  static approves(out: TrackerOutput): boolean {
+    return out.confident && out.bestScore > 0 && out.viewerScore >= out.bestScore - TUNING.approveSlack;
+  }
+
+  /** Aceita o que está no visor como a sugestão (composição já boa). */
+  adoptViewer(viewer: Rect) {
+    if (!this.lastScene || this.extent == null || !this.lastScene.subject) return;
+    this.adopt(viewer, this.lastScene);
+    this.smoothed = viewer;
   }
 
   /** Congela a sugestão atual (ela continua presa à cena) ou libera. */
@@ -63,7 +83,7 @@ export class FrameTracker {
     }
     const viewer = viewerRect(aspect);
     const resolved = resolveMode(mode, scene, viewer);
-    const base = { viewer, mode: resolved, locked: this.locked };
+    const base = { viewer, mode: resolved, locked: this.locked, viewerScore: 0, bestScore: this.bestScore };
 
     if (scene.confidence < MIN_CONFIDENCE || !scene.subject || !scene.box) {
       if (this.smoothed && (this.locked || scene.t - this.lastConfident < TUNING.holdLostMs)) {
@@ -73,6 +93,7 @@ export class FrameTracker {
       return { ...base, locked: false, frame: null, score: 0, confident: false };
     }
     this.lastConfident = scene.t;
+    this.lastScene = scene;
 
     const e = Math.sqrt(Math.max(area(scene.box), 1e-4));
     this.extent = this.extent == null ? e : lerp(this.extent, e, TUNING.extentSmoothing);
@@ -84,6 +105,10 @@ export class FrameTracker {
         if (!best || s.total > best.total) best = { rect: c.rect, scale: c.scale, total: s.total };
       }
     }
+
+    if (best) this.bestScore = best.total;
+    base.bestScore = this.bestScore;
+    base.viewerScore = scoreRect(viewer, scene, resolved, 1).total;
 
     if (!this.anchored && best) {
       this.adopt(best.rect, scene);

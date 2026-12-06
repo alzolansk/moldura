@@ -6,10 +6,12 @@ export type ResolvedMode = 'thirds' | 'center';
 
 export const WEIGHTS = { composition: 0.4, margin: 0.25, size: 0.2, edges: 0.15 };
 
-/** Desconto máximo para candidatos que pedem para chegar perto (escala 0,55). */
-const EFFORT_PENALTY = 0.08;
-/** Desconto por cortar um objeto: deixar um de fora custa mais do que qualquer ganho de composição. */
+/** Desconto máximo para candidatos que pedem para chegar perto (escala 0,55): zoom perde contexto e nitidez. */
+const EFFORT_PENALTY = 0.15;
+/** Desconto por cortar o assunto principal: deixá-lo de fora custa mais do que qualquer ganho de composição. */
 export const CUT_PENALTY = 0.6;
+/** Desconto por cortar um objeto secundário. Fontes de luz não descontam nada. */
+export const CUT_SECONDARY = 0.15;
 
 const ANCHORS: Record<ResolvedMode, [number, number][]> = {
   thirds: [
@@ -54,9 +56,12 @@ export function scoreRect(rect: Rect, scene: Scene, mode: ResolvedMode, scale = 
     parts.composition = clamp(1 - best / 0.3, 0, 1);
   }
 
-  // Margem: cada objeto inteiro dentro do frame, com folga. Vale o pior deles.
+  // Margem: o assunto principal inteiro dentro do frame, com folga. Vale o pior deles.
   const inner = shrink(rect, 0.04 * Math.min(rect.w, rect.h));
-  const kept = keptFraction(scene.objects.length > 0 ? scene.objects : [scene.box], inner);
+  const principal = scene.objects.filter((o) => o.principal).map((o) => o.rect);
+  const secondary = scene.objects.filter((o) => !o.principal && o.kind !== 'light').map((o) => o.rect);
+  const kept = keptFraction(principal.length > 0 ? principal : [scene.box], inner);
+  const keptOther = keptFraction(secondary, inner);
   parts.margin = kept * kept;
 
   // Tamanho: o assunto ocupando de 15% a 60% do frame.
@@ -83,7 +88,7 @@ export function scoreRect(rect: Rect, scene: Scene, mode: ResolvedMode, scale = 
     WEIGHTS.size * parts.size +
     WEIGHTS.edges * parts.edges;
   total -= EFFORT_PENALTY * clamp((1 - scale) / 0.45, 0, 1);
-  total -= CUT_PENALTY * (1 - kept);
+  total -= CUT_PENALTY * (1 - kept) + CUT_SECONDARY * (1 - keptOther);
   return { total: Math.max(0, total), parts };
 }
 
