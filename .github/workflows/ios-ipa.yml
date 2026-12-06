@@ -97,3 +97,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/Moldura.ipa
+
+      - name: Atualizar a release "última da main"
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSAO=$(node -p "require('./package.json').version")
+          gh release delete moldura-ultima --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create moldura-ultima dist/Moldura.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Moldura $VERSAO (última da main)" \
+            --notes "Build automático do último push na main (${GITHUB_SHA::7}). IPA sem assinatura: instale com o Sideloadly."

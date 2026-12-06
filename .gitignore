@@ -39,3 +39,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# preview no navegador (npm run preview) e fotos do benchmark: nunca vão para o repositório
+.preview/
+bench/fotos/

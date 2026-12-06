@@ -6,12 +6,14 @@ Planejamento completo: Doc "Moldura: planejamento do app de enquadramento".
 
 ## Instalar no iPhone (Sideloadly)
 
-1. Abra a aba **Actions** do repositório, entre na última execução verde de **iOS IPA (sem assinatura)** e baixe o artefato **Moldura-ipa**.
-2. Descompacte o zip: dentro está o `Moldura.ipa`.
-3. No Sideloadly (Windows), arraste o `Moldura.ipa`, escolha o Apple ID e clique em Start.
-4. No iPhone: Ajustes > Geral > VPN e Gerenciamento de Dispositivo > confie no seu Apple ID.
+1. Baixe o `Moldura.ipa`:
+   - **última versão da main**: aba **Releases** do repositório, release **Moldura x.y.z (última da main)**, arquivo `Moldura.ipa`;
+   - **versão numerada**: Releases, tag `moldura-vX.Y`;
+   - **qualquer outro branch**: aba **Actions**, última execução verde de **iOS IPA (sem assinatura)**, artefato **Moldura-ipa** (vem num zip, descompacte).
+2. No Sideloadly (Windows ou Mac), arraste o `Moldura.ipa`, escolha o Apple ID e clique em Start.
+3. No iPhone: Ajustes > Geral > VPN e Gerenciamento de Dispositivo > confie no seu Apple ID.
 
-Para gerar um build novo: Actions > iOS IPA > Run workflow, ou crie uma tag `moldura-v*` (a tag também publica o `.ipa` numa Release).
+Com Apple ID gratuito o app vale 7 dias; depois é só instalar de novo pelo Sideloadly.
 
 ## Como usar
 
@@ -32,16 +34,51 @@ Para gerar um build novo: Actions > iOS IPA > Run workflow, ou crie uma tag `mol
 
 ## Desenvolvimento
 
-- `npm run bench` roda o motor em fotos reais (só os mapas, sem as fotos) e confere o resultado esperado. Veja [bench/COMO_USAR.md](bench/COMO_USAR.md).
+Precisa de Node 22. O app só roda de verdade num iPhone (a câmera e o Vision são nativos); no
+computador dá para rodar os testes, o benchmark e o preview no navegador.
 
 ```bash
 npm ci
 npm run typecheck
-npm test                 # motor de enquadramento (Jest)
+npm test                 # motor de enquadramento e benchmark (Jest)
+npm run bench            # tabela do benchmark de fotos
+npm run preview -- leitor bench/fotos/leitor.jpg   # prints da tela por cima de uma foto
 npm run prebuild:check   # confere que o projeto iOS é gerado
 ```
 
-- `modules/moldura-camera/`: módulo Swift (AVFoundation, Vision, CoreMotion, Photos).
-- `src/engine/`: motor em TypeScript (cena, candidatos, nota, estabilização, guias).
+- **Benchmark e preview**: [bench/COMO_USAR.md](bench/COMO_USAR.md) explica como mandar uma foto e ver o
+  que a Moldura sugeriria, em números (`npm run bench`) e em prints da tela (`npm run preview`).
+  As fotos ficam em `bench/fotos/`, que o git ignora: o repositório é público.
+- **Testar no iPhone pelo Mac** (opcional): `npx expo prebuild --platform ios` e depois
+  `npx expo run:ios --device` com o iPhone no cabo. Sem Mac, use o IPA do GitHub Actions.
+
+### Como sai um build novo
+
+O workflow `.github/workflows/ios-ipa.yml` roda typecheck e testes no Ubuntu e, se passarem,
+compila o `Moldura.ipa` sem assinatura num Mac do GitHub (uns 15 minutos).
+
+| quando | o que sai |
+|---|---|
+| push na `main` | release **última da main** atualizada com o `Moldura.ipa` (link fixo, sempre o mais novo) |
+| push em `claude/**` | artefato **Moldura-ipa** na execução do Actions |
+| tag `moldura-vX.Y` | release com o nome da tag e o `Moldura.ipa` |
+| Actions > Run workflow | artefato **Moldura-ipa** do branch escolhido |
+
+Um push novo no mesmo branch cancela o build que ainda estava rodando. Mudanças só em `.md` não geram build.
+
+Para lançar uma versão numerada:
+
+1. Suba o número em `package.json` (`version`), `app.json` (`expo.version`) e no rodapé de `src/ui/SettingsSheet.tsx`.
+2. Faça o commit e o push na `main`.
+3. `git tag moldura-v0.6 && git push origin moldura-v0.6`.
+
+### Onde fica cada coisa
+
+- `modules/moldura-camera/`: módulo Swift (AVFoundation, Vision, CoreMotion, Photos). O
+  `src/MolduraCamera.web.ts` troca a câmera por um caso do benchmark quando o app roda no navegador.
+- `src/engine/`: motor em TypeScript (cena, candidatos, nota, estabilização, guias, fluxo, motivo).
 - `src/ui/`: tela da câmera, frame, guias, ajustes e permissões.
-- `.github/workflows/ios-ipa.yml`: build sem assinatura no Mac do GitHub Actions.
+- `bench/`: casos do benchmark (`casos.json`, só números) e o guia `COMO_USAR.md`.
+- `scripts/bench_mapas.py`: transforma uma foto num caso do benchmark.
+- `scripts/preview.cjs`: roda o app no navegador sobre uma foto e tira os prints.
+- `tests/`: testes do motor e o benchmark.
